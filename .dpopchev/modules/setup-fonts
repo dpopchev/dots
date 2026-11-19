@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+readonly FONT_NAME="Hack"
+readonly FONT_FAMILY="Hack Nerd Font Mono"
+readonly FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/${FONT_NAME}.zip"
+# A folder of its own, so a reinstall or removal touches only this font.
+readonly FONT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/${FONT_NAME}NerdFont"
+# Deployed by the dotfiles checkout: rgb subpixel, slight hinting, monospace -> Hack.
+readonly FONTCONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/fontconfig/fonts.conf"
+
+# GTK reads these from gsettings, not fontconfig; 1.1 enlarges text a little
+# without fractional output scaling, which would blur XWayland apps (1.25 read
+# too large on the 14" 1080p panel).
+readonly -A GTK_FONT_SETTINGS=(
+    ["text-scaling-factor"]="1.1"
+    ["font-antialiasing"]="rgba"
+    ["font-rgba-order"]="rgb"
+    ["font-hinting"]="slight"
+    ["monospace-font-name"]="${FONT_FAMILY} 11"
+)
+
+font_installed() {
+    fc-list : family | grep -qxF "$FONT_FAMILY"
+}
+
+install_font() {
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064 # expand now: tmp_dir is local
+    trap "rm -rf '$tmp_dir'" RETURN
+
+    log_info "Downloading $FONT_NAME Nerd Font..."
+    curl -fsSL -o "$tmp_dir/font.zip" "$FONT_URL"
+
+    mkdir -p "$FONT_DIR"
+    unzip -q -o -j "$tmp_dir/font.zip" '*.ttf' -d "$FONT_DIR"
+    fc-cache -f "$FONT_DIR" >/dev/null
+    log_done "Installed $FONT_NAME Nerd Font into $FONT_DIR"
+}
+
+# The font above lives in WSL; a Windows terminal reads Windows fonts only.
+warn_windows_font() {
+    is_wsl || return 0
+    log_warn "The font in $FONT_DIR serves WSLg apps only."
+    log_warn "A Windows terminal such as Alacritty needs $FONT_NAME Nerd Font installed on Windows: download ${FONT_NAME}.zip from $FONT_URL, select its .ttf files and choose Install."
+}
+
+apply_gtk_settings() {
+    if ! command -v gsettings >/dev/null 2>&1; then
+        log_warn "gsettings not found -- GTK apps keep their font defaults."
+        return 0
+    fi
+
+    local key
+    for key in "${!GTK_FONT_SETTINGS[@]}"; do
+        gsettings set org.gnome.desktop.interface "$key" "${GTK_FONT_SETTINGS[$key]}"
+    done
+    log_done "GTK font settings: text x${GTK_FONT_SETTINGS[text-scaling-factor]}, rgb subpixel, slight hinting, $FONT_FAMILY"
+}
+
+main() {
+    log_info "Starting font setup..."
+
+    pkg_install curl unzip "$(pkg_name fontconfig)"
+    require_cmd fc-list
+
+    # FORCE=1 re-downloads the latest release over an existing install.
+    if font_installed && [[ -z "${FORCE:-}" ]]; then
+        log_done "Already installed: $FONT_FAMILY (FORCE=1 to update)"
+    else
+        install_font
+    fi
+    warn_windows_font
+
+    if [[ -f "$FONTCONFIG" ]]; then
+        log_done "Found deployed $FONTCONFIG"
+    else
+        log_warn "No $FONTCONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    apply_gtk_settings
+
+    log_done "Font setup complete! Log out and back in so every app picks it up."
+}
+
+main "$@"

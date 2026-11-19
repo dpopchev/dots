@@ -1,6 +1,6 @@
 # Board -- .dpopchev
 record: local
-open path: E-001 > W-003 > T-010   | blocked: 0 | todo roots: 1 | done: 11 | pruned: 1
+open path: E-001 > W-003   | blocked: 0 | todo roots: 1 | done: 12 | pruned: 1
 
 ## Tree
 
@@ -8,7 +8,7 @@ open path: E-001 > W-003 > T-010   | blocked: 0 | todo roots: 1 | done: 11 | pru
 E-001         [doing]    Organize the merged dotfiles per host
   W-001  issue  [done]     fish loads the overlay of the named host -- T-001 [pruned]   [pruned: its Check named the probe from the repository root, but board close runs a Check from the board root .dpopchev (exit 127); the brief continues unchanged with a board-root Check], T-002 [done], T-003 [done], T-011 [done]
   W-002  issue  [done]     nvim runs the JSON language server on both hosts -- T-004 [done], T-005 [done], T-006 [done]
-  W-003  issue  [doing]    nvim pins its plugins per host -- T-007 [done], T-008 [done], T-009 [done], T-010 [doing]   <- ACTIVE LEAF
+  W-003  issue  [doing]    nvim pins its plugins per host -- T-007 [done], T-008 [done], T-009 [done], T-010 [done]
 W-004  bug    [todo]     (standalone) nvim-check prints a gitsigns traceback for a removed probe directory   (filed during T-006) -- T-012 [todo]
 ```
 
@@ -29,7 +29,7 @@ flowchart TD
   W003 --> T007["T-007 done: Load the lock of the named host -> lazy.lua sets lockfile to hosts/<name>/lazy-lock.json"]
   W003 --> T008["T-008 done: Restore from the lock of the host -> setup-nvim reads the lock path nvim reports"]
   W003 --> T009["T-009 done: Document the host lock -> README Machines names hosts/<name>/lazy-lock.json"]
-  W003 --> T010["T-010 doing: Split the lock per host -> hosts/polystudio and hosts/t490 each hold their lazy-lock.json -- ACTIVE LEAF"]
+  W003 --> T010["T-010 done: Split the lock per host -> hosts/polystudio and hosts/t490 each hold their lazy-lock.json"]
   W004["W-004 bug todo, standalone: nvim-check prints a gitsigns traceback for a removed probe directory"]
   W004 --> T012["T-012 todo: Stop the late gitsigns attach -> nvim-probes.lua leaves no traceback"]
   classDef doing fill:#fff3bf,stroke:#b58900,color:#000;
@@ -37,8 +37,8 @@ flowchart TD
   classDef done fill:#e6ffed,stroke:#2b8a3e,color:#000;
   classDef todo fill:#f8f9fa,stroke:#868e96,color:#000;
   classDef pruned fill:#f1f3f5,stroke:#adb5bd,color:#000;
-  class E001,W003,T010 doing
-  class W001,T002,T003,T011,W002,T004,T005,T006,T007,T008,T009 done
+  class E001,W003 doing
+  class W001,T002,T003,T011,W002,T004,T005,T006,T007,T008,T009,T010 done
   class W004,T012 todo
   class T001 pruned
 ```

@@ -21,6 +21,9 @@ machine at run time; no branch and no copy per host:
 | sway | `/usr/bin/sway` exists | `cheat sway`, `<leader>hs` |
 | desktop modules | `dots all` leaves setup-alacritty and setup-sway out on WSL | `bin/dots` |
 | both harmless | both lines stay | the two `terminal-features` entries of `.tmux.conf` |
+| host | a choice per host: `.config/fish/hosts/<name>.fish`, loaded last on that host only | `hosts/polystudio.fish` |
+
+The host is chosen by name, not by `hostname`: `.dpopchev/host` is an untracked one-line file holding the name (polystudio, t490), and the environment variable DOTS_HOST overrides it for a probe.
 
 What is true of one machine only -- a path, a key, a host -- stays out of the
 repository, in an untracked file the program reads anyway, such as
@@ -61,6 +64,12 @@ none.
 From then on the `dot` function (`.config/fish/functions/dot.fish`) is git on
 this repository: `dot status`, `dot add <file>`, `dot commit`, `dot push`.
 Untracked files are hidden; a new file is tracked with `dot add`.
+
+Then write the name of this machine, one of the names of `hosts/` (polystudio or t490), into the untracked name file. The line runs in bash and in fish alike:
+
+```bash
+printf '%s\n' <name> > $HOME/.dpopchev/host
+```
 
 Last, install and check everything with `~/.dpopchev/bin/dots all`.
 

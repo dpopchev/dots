@@ -1,12 +1,12 @@
 # Board -- .dpopchev
 record: local
-open path: E-001 > W-001 > T-002   | blocked: 0 | todo roots: 0 | done: 1 | pruned: 1
+open path: E-001 > W-001 > T-003   | blocked: 0 | todo roots: 0 | done: 2 | pruned: 1
 
 ## Tree
 
 ```text
 E-001         [doing]    Organize the merged dotfiles per host
-  W-001  issue  [doing]    fish loads the overlay of the named host -- T-001 [pruned]   [pruned: its Check named the probe from the repository root, but board close runs a Check from the board root .dpopchev (exit 127); the brief continues unchanged with a board-root Check], T-002 [doing]   <- ACTIVE LEAF, T-003 [todo], T-011 [done]
+  W-001  issue  [doing]    fish loads the overlay of the named host -- T-001 [pruned]   [pruned: its Check named the probe from the repository root, but board close runs a Check from the board root .dpopchev (exit 127); the brief continues unchanged with a board-root Check], T-002 [done], T-003 [doing]   <- ACTIVE LEAF, T-011 [done]
   W-002  issue  [todo]     nvim runs the JSON language server on both hosts -- T-004 [todo], T-005 [todo], T-006 [todo]
   W-003  issue  [todo]     nvim pins its plugins per host -- T-007 [todo], T-008 [todo], T-009 [todo], T-010 [todo]
 ```
@@ -17,8 +17,8 @@ flowchart TD
   E001["E-001 doing: Organize the merged dotfiles per host"]
   E001 --> W001["W-001 issue doing: fish loads the overlay of the named host"]
   W001 --> T001["T-001 pruned: Load the named fish overlay -> config.fish sources hosts/<name>.fish"]
-  W001 --> T002["T-002 doing: Document the host tier -> README Machines names the overlay and the name file -- ACTIVE LEAF"]
-  W001 --> T003["T-003 todo: Move the polystudio paths -> hosts/polystudio.fish holds LM Studio, pyenv and bun"]
+  W001 --> T002["T-002 done: Document the host tier -> README Machines names the overlay and the name file"]
+  W001 --> T003["T-003 doing: Move the polystudio paths -> hosts/polystudio.fish holds LM Studio, pyenv and bun -- ACTIVE LEAF"]
   W001 --> T011["T-011 done: Load the named fish overlay -> config.fish sources hosts/<name>.fish"]
   E001 --> W002["W-002 issue todo: nvim runs the JSON language server on both hosts"]
   W002 --> T004["T-004 todo: Install the JSON server with npm off pacman -> setup-nvim lists vscode-langservers-extracted"]
@@ -34,8 +34,8 @@ flowchart TD
   classDef done fill:#e6ffed,stroke:#2b8a3e,color:#000;
   classDef todo fill:#f8f9fa,stroke:#868e96,color:#000;
   classDef pruned fill:#f1f3f5,stroke:#adb5bd,color:#000;
-  class E001,W001,T002 doing
-  class T011 done
-  class T003,W002,T004,T005,T006,W003,T007,T008,T009,T010 todo
+  class E001,W001,T003 doing
+  class T002,T011 done
+  class W002,T004,T005,T006,W003,T007,T008,T009,T010 todo
   class T001 pruned
 ```

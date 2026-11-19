@@ -17,3 +17,4 @@
 
 ## Deviations
 - 2026-11-19 E-001: Task Outputs of T-001 to T-004 and T-006 to T-010 also name their .dpopchev files as the scope gate reads them from the board root (bin/..., lib/..., modules/..., README.md): the gate strips the root prefix, requested from the \~/.claude session; Checks unchanged
+- 2026-11-19 E-001: every Task Check now runs from the board root .dpopchev, where board close runs it (the live board's convention, bin/setup-check ...); T-001 pruned to T-011, the same brief with that Check, which inherits bf238fb (W-466)

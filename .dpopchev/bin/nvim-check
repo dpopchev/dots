@@ -7,7 +7,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/log.sh
 source "$here/../lib/log.sh"
 
-all=(keymaps review open diff no-dead-config dot-picker copilot-secrets goal csv-view jsonls)
+all=(keymaps review open diff no-dead-config dot-picker copilot-secrets goal csv-view jsonls lock-path)
 probes=("$@")
 [[ ${#probes[@]} -gt 0 ]] || probes=("${all[@]}")
 

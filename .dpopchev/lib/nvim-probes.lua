@@ -631,6 +631,53 @@ probe("jsonls", function()
   return failed
 end)
 
+-- lock-path: lazy.nvim reads the lock of the named host (DOTS_HOST, else the first line of ~/.dpopchev/host).
+probe("lock-path", function()
+  local failed = {}
+  local config = vim.fn.stdpath("config")
+  local saved_host, saved_home = vim.env.DOTS_HOST, vim.env.HOME
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+
+  local ok, err = pcall(function()
+    local host = require("config.host")
+
+    -- wired: lazy.nvim runs with the lockfile the module names, as nvim started.
+    if require("lazy.core.config").options.lockfile ~= host.lockfile() then
+      table.insert(failed, "wired")
+    end
+
+    -- named: DOTS_HOST decides.
+    vim.env.DOTS_HOST = "t490"
+    if host.lockfile() ~= config .. "/hosts/t490/lazy-lock.json" then
+      table.insert(failed, "named")
+    end
+
+    -- file: no DOTS_HOST, the first line of $HOME/.dpopchev/host decides.
+    vim.env.DOTS_HOST = nil
+    vim.env.HOME = dir
+    vim.fn.mkdir(dir .. "/.dpopchev", "p")
+    vim.fn.writefile({ "t490" }, dir .. "/.dpopchev/host")
+    if host.lockfile() ~= config .. "/hosts/t490/lazy-lock.json" then
+      table.insert(failed, "file")
+    end
+
+    -- none: neither names a host, the lazy.nvim default stays.
+    vim.fn.delete(dir .. "/.dpopchev", "rf")
+    if host.lockfile() ~= config .. "/lazy-lock.json" then
+      table.insert(failed, "none")
+    end
+  end)
+
+  vim.env.DOTS_HOST = saved_host
+  vim.env.HOME = saved_home
+  vim.fn.delete(dir, "rf")
+  if not ok then
+    error(err)
+  end
+  return failed
+end)
+
 M.probe = probe
 
 _G.NvimProbes = M

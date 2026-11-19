@@ -23,6 +23,8 @@ vim.opt.rtp:prepend(lazypath)
 
 -- Setup lazy.nvim
 require("lazy").setup({
+	-- one lock per host, chosen by the host name
+	lockfile = require("config.host").lockfile(),
 	spec = {
 		-- import your plugins
 		{ import = "plugins" },

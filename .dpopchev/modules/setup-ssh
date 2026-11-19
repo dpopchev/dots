@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+readonly SSH_PKG="$(pkg_name openssh-clients pacman=openssh apt=openssh-client)"
+readonly SSH_DIR="${HOME}/.ssh"
+# Deployed by the dotfiles checkout; keys never are.
+readonly SSH_CONFIG="${SSH_DIR}/config"
+# The names .ssh/config offers for github.com; one of them is on a machine.
+readonly -a GITHUB_KEYS=(
+    "${SSH_DIR}/dpopchev_github"
+    "${SSH_DIR}/dpopchev_at_github_ed25519"
+)
+
+# ssh refuses keys and configs that others can read or write.
+fix_permissions() {
+    mkdir -p "$SSH_DIR"
+    chmod 700 "$SSH_DIR"
+
+    local f
+    for f in "$SSH_DIR"/*; do
+        [[ -f "$f" ]] || continue
+        case "$f" in
+            *.pub|*/known_hosts*) chmod 644 "$f" ;;
+            *)                    chmod 600 "$f" ;;
+        esac
+    done
+    log_done "Permissions: $SSH_DIR 700, keys and config 600, public files 644"
+}
+
+main() {
+    log_info "Starting SSH setup..."
+
+    pkg_install "$SSH_PKG"
+    require_cmd ssh
+
+    fix_permissions
+
+    if [[ -f "$SSH_CONFIG" ]]; then
+        log_done "Found deployed $SSH_CONFIG"
+    else
+        log_warn "No $SSH_CONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    local key found=""
+    for key in "${GITHUB_KEYS[@]}"; do
+        [[ -f "$key" ]] && found="$key"
+    done
+    if [[ -z "$found" ]]; then
+        key="${GITHUB_KEYS[0]}"
+        log_warn "No GitHub key; create it: ssh-keygen -t ed25519 -C dpopchev@github -f $key"
+        log_warn "then add ${key}.pub at https://github.com/settings/keys"
+    fi
+
+    log_done "SSH setup complete!"
+}
+
+main "$@"

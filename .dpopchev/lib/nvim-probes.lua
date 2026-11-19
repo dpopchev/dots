@@ -344,6 +344,8 @@ probe("diff", function()
       pcall(vim.api.nvim_buf_delete, buf, { force = true })
     end
   end
+  -- A gitsigns attach scheduled for the scratch repository runs git there; let it finish before the directory goes.
+  vim.wait(200)
   vim.fn.delete(dir, "rf")
   vim.o.diffopt = saved_diffopt
   for key, value in pairs(saved_env) do

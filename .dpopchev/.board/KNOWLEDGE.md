@@ -4,10 +4,13 @@
 - none recorded
 
 ## Open questions
-- none recorded
+- 2026-11-19 E-001: open: board.toml names git_dir \~/.dotfiles.cfg and work_tree \~, on polystudio the live dot repository; a lane following agents/lane.md would commit there, not in the checkout -- decide before the first go word
+- 2026-11-19 E-001: open: can the parity of .dpopchev with dot be proven before going live? fish and tmux probes read HOME, so from the checkout they miss the untracked plugins; proposed as the criterion of the go-live root, dots check on the live home
+- 2026-11-19 E-001: open: is lazy-lock.json one shared lock or one per host? It differs by 20 lines between the two source repositories; the merge took the polystudio copy
 
 ## Decisions
-- none recorded
+- 2026-11-19 E-001: jsonls is used on polystudio as well as on t490; this reverses the decision of polystudio-archlinux W-016 of 2026-10-30 to drop it (developer)
+- 2026-11-19 E-001: the per-host tier is named host; the hosts are polystudio and t490; .dpopchev keeps its shape with no host tier inside it, its modules install per module (developer)
 
 ## Deviations
 - none recorded

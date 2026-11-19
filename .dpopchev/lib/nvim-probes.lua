@@ -678,6 +678,35 @@ probe("lock-path", function()
   return failed
 end)
 
+-- lock: each host holds its lazy-lock.json, and the named host's lockfile is a readable one.
+probe("lock", function()
+  local failed = {}
+  local config = vim.fn.stdpath("config")
+
+  -- polystudio, t490: the lock reads, decodes and pins lazy.nvim.
+  for _, host in ipairs({ "polystudio", "t490" }) do
+    local path = config .. "/hosts/" .. host .. "/lazy-lock.json"
+    local ok, lock = pcall(function()
+      return vim.json.decode(table.concat(vim.fn.readfile(path), "\n"))
+    end)
+    if not ok or type(lock) ~= "table" or type(lock["lazy.nvim"]) ~= "table" or not lock["lazy.nvim"].commit then
+      table.insert(failed, host)
+    end
+  end
+
+  -- named: DOTS_HOST names a readable lockfile.
+  local saved_host = vim.env.DOTS_HOST
+  vim.env.DOTS_HOST = "polystudio"
+  local ok, path = pcall(function()
+    return require("config.host").lockfile()
+  end)
+  vim.env.DOTS_HOST = saved_host
+  if not ok or vim.fn.filereadable(path) ~= 1 then
+    table.insert(failed, "named")
+  end
+  return failed
+end)
+
 M.probe = probe
 
 _G.NvimProbes = M

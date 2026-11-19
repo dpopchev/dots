@@ -17,5 +17,8 @@
 .config/fish/completions/fisher.fish
 .config/fish/completions/fzf_configure_bindings.fish
 
+# The lock of a host with no name stays untracked.
+.config/nvim/lazy-lock.json
+
 # tmux plugins, cloned by setup-tmux from the @plugin lines of .tmux.conf.
 .tmux/plugins/

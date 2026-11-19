@@ -1,0 +1,21 @@
+# Ignore rules for the dots dotfiles repository (work tree = $HOME).
+# Guard rail: secrets stay out even with a careless `git add`.
+.ssh/*
+!.ssh/config
+.gnupg/
+
+# Fish state and the files fisher installs from fish_plugins; fish_plugins
+# itself is tracked.
+.config/fish/fish_variables
+.config/fish/themes/
+.config/fish/functions/fisher.fish
+.config/fish/functions/fzf_configure_bindings.fish
+.config/fish/functions/_fzf_*.fish
+.config/fish/functions/_autopair_*.fish
+.config/fish/conf.d/fzf.fish
+.config/fish/conf.d/autopair.fish
+.config/fish/completions/fisher.fish
+.config/fish/completions/fzf_configure_bindings.fish
+
+# tmux plugins, cloned by setup-tmux from the @plugin lines of .tmux.conf.
+.tmux/plugins/

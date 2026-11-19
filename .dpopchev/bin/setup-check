@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Run the setup probes; prints PASS, FAIL or [WARN] not implemented yet per probe, exit 1 on a FAIL, 2 on an unknown probe.
+# Usage: setup-check [PROBE...]   (default: all)
+set -Eeuo pipefail
+
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=../lib/log.sh
+source "$here/../lib/log.sh"
+
+all=(new-machine one-home wsl sudo)
+# Probes without a body yet; each prints the [WARN] line.
+STUBS=()
+
+root="$(dirname "$here")"
+readme="${SETUP_README:-$root/README.md}"
+
+probes=("$@")
+[[ ${#probes[@]} -gt 0 ]] || probes=("${all[@]}")
+
+in_list() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do [[ "$item" == "$needle" ]] && return 0; done
+    return 1
+}
+
+for name in "${probes[@]}"; do
+    if ! in_list "$name" "${all[@]}"; then
+        log_fail "unknown setup probe: $name (known: ${all[*]})"
+        exit 2
+    fi
+done
+
+# Prints the names of the failed sub-checks on stdout: preflight, step0, board.
+probe_new_machine() {
+    local failed=() tmp out rc=0 step0 board
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" RETURN
+
+    # preflight: pkg_preflight must refuse (non-zero) and say which pacman command is missing.
+    out="$(cd "$root" && PKG_MANAGER=pacman PACMAN_SYNC_DIR="$tmp" \
+        bash -c 'source lib/bootstrap.sh && pkg_preflight' 2>&1)" || rc=$?
+    if [[ "$rc" -eq 0 || "$out" != *"pacman -Syu"* ]]; then
+        failed+=(preflight)
+    fi
+
+    # step0: the sync command sits between the New machine heading and the git clone line.
+    step0="$(awk '
+        /^## New machine/ { on = 1; next }
+        on && /git clone/ { exit }
+        on && /sudo pacman -Syu --needed git openssh fish/ { found = 1 }
+        END { print found + 0 }
+    ' "$readme")"
+    [[ "$step0" == 1 ]] || failed+=(step0)
+
+    # board: the Board section names the main landing mode, never ff-main or worktrees.
+    board="$(awk '
+        /^## / { on = ($0 == "## Board"); next }
+        on { print }
+    ' "$readme")"
+    if [[ "$board" != *'mode = "main"'* || "$board" == *ff-main* || "$board" == *worktree* ]]; then
+        failed+=(board)
+    fi
+
+    echo "${failed[*]:-}"
+}
+
+# Prints the names of the failed sub-checks on stdout: fish-plugins, nvim-report.
+probe_one_home() {
+    local failed=() code out rc=0 fish_mod nvim_mod
+    fish_mod="$root/modules/setup-fish"
+    nvim_mod="$root/modules/setup-nvim"
+
+    # fish-plugins: no FISH_PLUGINS array, and a non-comment line names fish_plugins.
+    code="$(grep -v '^[[:space:]]*#' "$fish_mod" || true)"
+    if [[ "$code" == *FISH_PLUGINS* || "$code" != *fish_plugins* ]]; then
+        failed+=(fish-plugins)
+    fi
+
+    # nvim-report: the report runs clean and says what it found, and setup-nvim calls config.tools.
+    out="$(cd "$root" && env -u TMUX -u TMUX_PANE timeout 60 nvim --headless \
+        -c 'lua require("config.tools").report()' -c qa 2>&1)" || rc=$?
+    code="$(grep -v '^[[:space:]]*#' "$nvim_mod" || true)"
+    if [[ "$rc" -ne 0 ]] \
+        || { ! grep -qxF '[done] nvim tools: none missing' <<<"$out" && ! grep -q '^\[warn\] ' <<<"$out"; } \
+        || grep -qE 'E[0-9]{4}|Error' <<<"$out" \
+        || [[ "$code" != *config.tools* ]]; then
+        failed+=(nvim-report)
+    fi
+
+    echo "${failed[*]:-}"
+}
+
+# Prints the names of the failed sub-checks on stdout: fonts, clipboard. Off WSL both pass.
+probe_wsl() {
+    local failed=() out text
+    if [[ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
+        echo ""
+        return 0
+    fi
+
+    # fonts: the module run warns about the Windows font side.
+    out="$(cd "$root" && NO_COLOR=1 timeout 120 bash modules/setup-fonts 2>&1 </dev/null)" || true
+    grep -E '^\[warn\]' <<<"$out" | grep -q 'Windows' || failed+=(fonts)
+
+    # clipboard: setup-nvim names wl-clipboard and no file says no Wayland tool is needed or installed.
+    text="$(tr '\n' ' ' <"$root/modules/setup-nvim")"
+    if [[ "$text" != *wl-clipboard* ]] \
+        || grep -qE 'no Wayland[^.]*(needed|installed)' <<<"$text $(tr '\n' ' ' <"$readme")"; then
+        failed+=(clipboard)
+    fi
+
+    echo "${failed[*]:-}"
+}
+
+# Prints the names of the failed sub-checks on stdout: no-prompt.
+probe_sudo() {
+    local failed=() tmp rc=0
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp'" RETURN
+
+    # no-prompt: a module run never reaches sudo when nothing needs installing.
+    mkdir "$tmp/bin"
+    printf '#!/bin/sh\ntouch "%s/marker"\nexit 1\n' "$tmp" >"$tmp/bin/sudo"
+    chmod +x "$tmp/bin/sudo"
+    PATH="$tmp/bin:$PATH" NO_COLOR=1 timeout 120 "$root/bin/dots" setup-git </dev/null >/dev/null 2>&1 || rc=$?
+    if [[ -e "$tmp/marker" || "$rc" -ne 0 ]]; then
+        failed+=(no-prompt)
+    fi
+
+    echo "${failed[*]:-}"
+}
+
+rc=0
+for name in "${probes[@]}"; do
+    if in_list "$name" "${STUBS[@]}"; then
+        echo "[WARN] not implemented yet: $name"
+        continue
+    fi
+    names="$("probe_${name//-/_}")"
+    if [[ -z "$names" ]]; then
+        echo "PASS $name"
+    else
+        echo "FAIL $name: $names"
+        rc=1
+    fi
+done
+exit "$rc"

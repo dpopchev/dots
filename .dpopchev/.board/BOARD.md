@@ -1,8 +1,12 @@
 # Board -- .dpopchev
 record: local
-open path: none   | blocked: 0 | todo roots: 0 | done: 16 | pruned: 1
+open path: W-005 > T-013   | blocked: 0 | todo roots: 0 | done: 16 | pruned: 1
 
 ## Tree
+
+```text
+W-005  issue  [doing]    (standalone) pyenv on every host, LM Studio on none -- T-013 [doing]   <- ACTIVE LEAF
+```
 
 ## Closed
 
@@ -39,9 +43,12 @@ closed 2026-11-19 -- outcome: Given every nvim probe passes, When the developer 
 ## Diagram
 ```mermaid
 flowchart TD
+  W005["W-005 issue doing, standalone: pyenv on every host, LM Studio on none"]
+  W005 --> T013["T-013 doing: Share pyenv, drop LM Studio -> conf.d/pyenv.fish on every host, no lmstudio path -- ACTIVE LEAF"]
   classDef doing fill:#fff3bf,stroke:#b58900,color:#000;
   classDef blocked fill:#ffe3e3,stroke:#c92a2a,color:#000;
   classDef done fill:#e6ffed,stroke:#2b8a3e,color:#000;
   classDef todo fill:#f8f9fa,stroke:#868e96,color:#000;
   classDef pruned fill:#f1f3f5,stroke:#adb5bd,color:#000;
+  class W005,T013 doing
 ```

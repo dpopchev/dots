@@ -1,0 +1,162 @@
+# ~/.gitconfig
+# Behavior first, then aliases. Identity is intentionally per-repo (no [user] here).
+
+[init]
+    defaultBranch = main
+
+[core]
+    # delta when installed, plain `less -FRX` otherwise (quit if one screen, raw colors, no clear)
+    pager = "if command -v delta >/dev/null 2>&1; then delta; else less -FRX; fi"
+
+[delta]
+    navigate = true          # n / N jump between files and hunks in the pager
+    line-numbers = true      # show old/new line numbers in the gutter
+    syntax-theme = Monokai Extended   # bat theme used for syntax highlighting
+
+[push]
+    autoSetupRemote = true   # plain `git push` sets upstream on new branches (makes `publish` optional)
+    followTags = true        # plain `git push` also pushes annotated tags (makes `pt` optional)
+
+[pull]
+    ff = only                # never create a surprise merge commit; fail loudly instead
+
+[fetch]
+    prune = true             # drop remote-tracking refs whose upstream was deleted
+    pruneTags = true
+
+[rebase]
+    autosquash = true        # honor `fixup!`/`squash!` commits automatically
+    autostash = true         # stash/pop dirty tree around a rebase
+    updateRefs = true        # keep stacked branches aligned during an interactive rebase
+
+[rerere]
+    enabled = true           # reuse recorded conflict resolutions (big win when rebasing)
+
+[merge]
+    conflictstyle = zdiff3   # 3-way conflict markers with the common base
+
+[diff]
+    algorithm = histogram
+    colorMoved = default
+    mnemonicPrefix = true
+    renames = copies
+
+[branch]
+    sort = -committerdate    # plain `git branch` sorted newest-first (matches `br`)
+
+[tag]
+    sort = -v:refname        # plain `git tag` sorted by semantic version
+
+[column]
+    ui = auto
+
+[commit]
+    verbose = true           # show the diff in the commit-message editor
+
+[help]
+    autocorrect = prompt     # show the guessed command and ask, instead of running blindly
+
+[pretty]
+    pretty-log = %C(auto)%h%d %s %C(green)(%cr) %C(blue)<%an>%C(reset)
+
+[alias]
+    co = checkout
+    # Optimized branch view: Sort by latest, show status, date, and author
+    br = branch --format='%(HEAD) %(color:yellow)%(refname:short)%(color:reset) - %(contents:subject) %(color:green)(%(committerdate:relative)) [%(authorname)]' --sort=-committerdate
+    s = status --short --branch
+    ss = status
+    a = add
+    af = add -f
+    u = add -u
+    d = diff
+    cm = commit --message
+    ca = commit --amend --no-edit
+
+    # Conventional Commits (using $* allows no quotes: git cmf my new feature)
+    cmf = "!f(){ git commit -m \"feat: $*\";}; f"
+    cmb = "!f(){ git commit -m \"fix: $*\";}; f"
+    cmt = "!f(){ git commit -m \"test: $*\";}; f"
+    cmr = "!f(){ git commit -m \"refactor: $*\";}; f"
+    cms = "!f(){ git commit -m \"style: $*\";}; f"
+    cmd = "!f(){ git commit -m \"docs: $*\";}; f"
+    cml = "!f(){ git commit -m \"build: $*\";}; f"
+    cmk = "!f(){ git commit -m \"ci: $*\";}; f"
+    cmj = "!f(){ git commit -m \"chore: $*\";}; f"
+    cmi = "!f(){ git commit -m \"init: $*\";}; f"
+    cmh = config --get-regexp '^alias.cm\\w\\b'
+
+    p = push
+    pr = pull --rebase
+    pf = pull --ff-only
+    ll = log --oneline
+    last = log -1 HEAD --stat
+    lg = log --pretty=pretty-log --abbrev-commit -30
+    publish = push -u origin HEAD
+    pt = push --follow-tags
+    fp = push --force-with-lease
+
+    # Check out the remote's default branch (local-only, no network)
+    default = !git checkout $(git symbolic-ref refs/remotes/origin/HEAD | sed 's@^refs/remotes/origin/@@')
+
+    # Cleanup gone branches
+    sweep = !git default && git fetch --prune && git branch -vv | awk '/: gone] / {print $1}' | xargs -r git branch -d
+
+    f = !git fetch && git checkout
+    gl = config --global --list
+    r = rev-parse --show-toplevel
+
+    undo = reset --soft HEAD~
+    who = !echo "User: $(git config user.name) <$(git config user.email)>"
+
+    # --- Auto-Bumping Semantic Tags ---
+    # Usage: git tag-patch my release notes -> creates annotated tag v1.2.4
+    # POSIX parameter expansion (dash-safe); tag listing is version-sorted via [tag] sort.
+
+    # Patch bump (vX.Y.Z -> vX.Y.Z+1)
+    tag-patch = "!f(){ \
+        v=$(git tag | head -n 1 | sed 's/^v//'); \
+        v=${v:-0.0.0}; \
+        m=${v%%.*}; rest=${v#*.}; n=${rest%%.*}; p=${rest##*.}; \
+        t=\"v$m.$n.$((${p:-0}+1))\"; \
+        git tag -a \"$t\" -m \"$*\"; \
+        echo \"Created tag $t: $*\"; \
+    }; f"
+
+    # Minor bump (vX.Y.Z -> vX.Y+1.0)
+    tag-minor = "!f(){ \
+        v=$(git tag | head -n 1 | sed 's/^v//'); \
+        v=${v:-0.0.0}; \
+        m=${v%%.*}; rest=${v#*.}; n=${rest%%.*}; \
+        t=\"v$m.$((${n:-0}+1)).0\"; \
+        git tag -a \"$t\" -m \"$*\"; \
+        echo \"Created tag $t: $*\"; \
+    }; f"
+
+    # Major bump (vX.Y.Z -> vX+1.0.0)
+    tag-major = "!f(){ \
+        v=$(git tag | head -n 1 | sed 's/^v//'); \
+        v=${v:-0.0.0}; \
+        m=${v%%.*}; \
+        t=\"v$((${m:-0}+1)).0.0\"; \
+        git tag -a \"$t\" -m \"$*\"; \
+        echo \"Created tag $t: $*\"; \
+    }; f"
+
+    # Pushes tags and dynamically creates a GitHub release ONLY if it's a GitHub repo
+    release-latest = "!f() { \
+        echo 'Pushing commits and tags...'; \
+        git push --follow-tags; \
+        \
+        REMOTE_URL=$(git config --get remote.origin.url); \
+        if echo \"$REMOTE_URL\" | grep -q 'github.com'; then \
+            echo 'GitHub repository detected. Generating release...'; \
+            LATEST_TAG=$(git tag | head -n 1); \
+            if [ -n \"$LATEST_TAG\" ]; then \
+                gh release create \"$LATEST_TAG\" --generate-notes; \
+            else \
+                echo 'Error: No tags found to release.'; \
+            fi; \
+        else \
+            echo \"Skipping GitHub Release: Remote is not GitHub ($REMOTE_URL)\"; \
+        fi; \
+    }; f"

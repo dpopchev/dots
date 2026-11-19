@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+# The full git package (Fedora's minimal installs ship only git-core).
+readonly GIT_PKG="$(pkg_name git)"
+# The pager of .gitconfig; falls back to less where it is missing.
+DELTA_PKG="$(pkg_name git-delta)"
+readonly DELTA_PKG
+# Deployed by the dotfiles checkout; this module only provides the binary.
+readonly GITCONFIG="${HOME}/.gitconfig"
+
+main() {
+    log_info "Starting Git setup..."
+
+    pkg_install "$GIT_PKG" "$DELTA_PKG"
+    require_cmd git
+
+    if [[ -f "$GITCONFIG" ]]; then
+        log_done "Found deployed $GITCONFIG"
+    else
+        log_warn "No $GITCONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    # Identity is per-repository by design: .gitconfig carries no [user].
+    if [[ -z "$(git config --global user.email 2>/dev/null || true)" ]]; then
+        log_info "No global identity (by design); set it per repository with git config user.email."
+    fi
+
+    log_done "Git setup complete!"
+}
+
+main "$@"

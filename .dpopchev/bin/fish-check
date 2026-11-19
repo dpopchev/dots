@@ -1,0 +1,321 @@
+#!/usr/bin/env bash
+# Run the fish probes; prints PASS, FAIL or [WARN] not implemented yet per probe, exit 1 on a FAIL, 2 on an unknown probe.
+# Usage: fish-check [PROBE...]   (default: all)
+set -Eeuo pipefail
+
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=../lib/log.sh
+source "$here/../lib/log.sh"
+
+all=(e typo-lag dot environment palette delta prompt-feedback)
+# Probes without a body yet; each prints the [WARN] line.
+STUBS=()
+
+probes=("$@")
+[[ ${#probes[@]} -gt 0 ]] || probes=("${all[@]}")
+
+in_list() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do [[ "$item" == "$needle" ]] && return 0; done
+    return 1
+}
+
+# probe_e: e opens a file at a line and still reaches the session's nvim after a rename.
+# Runs on an isolated tmux server (-L fish-check); echoes the failed sub-checks: line rename.
+probe_e() {
+    # Globals on purpose: the probe runs in a command substitution and the EXIT trap fires after the function returned.
+    tm=(tmux -L fish-check -f /dev/null)
+    sock=""
+    session=fish-check-probe
+    bad=()
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2329  # runs through the trap
+    cleanup() {
+        "${tm[@]}" kill-server >/dev/null 2>&1 || true
+        [[ -z "$sock" ]] || rm -f "$sock"
+        rm -rf "$tmp"
+    }
+    trap cleanup EXIT
+
+    printf '1\n2\n3\n4\n5\n' >"$tmp/one.txt"
+    echo second >"$tmp/two.txt"
+    touch "$tmp/start"
+    sleep 1.1 # the socket must be newer than the marker, which has whole-second resolution on some systems
+
+    "${tm[@]}" new-session -d -s "$session" -x 200 -y 50 nvim >/dev/null 2>&1 || {
+        echo "line rename"
+        return 0
+    }
+
+    local i f
+    for ((i = 0; i < 50; i++)); do
+        for f in /tmp/nvim-"$USER"-*.sock; do
+            if [[ -S "$f" && "$f" -nt "$tmp/start" ]]; then
+                sock="$f"
+                break
+            fi
+        done
+        [[ -z "$sock" ]] || break
+        sleep 0.1
+    done
+    if [[ -z "$sock" ]]; then
+        echo "line rename"
+        return 0
+    fi
+
+    local tmux_sock tmux_pid pane
+    tmux_sock="$("${tm[@]}" display-message -p -t "$session" '#{socket_path}')"
+    tmux_pid="$("${tm[@]}" display-message -p -t "$session" '#{pid}')"
+    pane="$("${tm[@]}" display-message -p -t "$session" '#{pane_id}')"
+
+    # e as a second pane would run it; bounded, with no terminal to read.
+    run_e() {
+        TMUX="$tmux_sock,$tmux_pid,0" TMUX_PANE="$pane" timeout 10 fish -c "e $1" </dev/null >/dev/null 2>&1 || true
+    }
+    query() { timeout 5 env -u TMUX -u TMUX_PANE nvim --headless --server "$sock" --remote-expr "$1" 2>/dev/null || true; }
+
+    run_e "$tmp/one.txt:3"
+    if [[ "$(query 'line(".")')" != 3 || "$(query 'expand("%:p")')" != "$tmp/one.txt" ]]; then
+        bad+=(line)
+    fi
+
+    "${tm[@]}" rename-session -t "$session" renamed >/dev/null 2>&1 || true
+    run_e "$tmp/two.txt"
+    # After a rename the nvim may listen on a new socket: ask the one found at the start.
+    if [[ "$(query "bufexists(\"$tmp/two.txt\")")" != 1 ]]; then
+        bad+=(rename)
+    fi
+
+    echo "${bad[*]:-}"
+}
+
+# probe_typo_lag: a mistyped command returns at once and a missing package still gets its install hint.
+# Echoes the failed sub-checks: fast hint. The handler is slow on pacman only (pacman -F), so off pacman both pass.
+probe_typo_lag() {
+    local bad=() user sys ms best="" out
+    if [[ ! -x /usr/bin/pacman ]]; then
+        echo ""
+        return 0
+    fi
+    local limit_ms=500 # CPU time of the handler; wall time is inflated by a busy machine
+    for _ in 1 2 3; do
+        # user and sys seconds of the child, "0.123 0.045"; the braces keep the time report apart from the handler's output
+        read -r user sys < <(
+            TIMEFORMAT='%3U %3S'
+            { time PKG_MANAGER=pacman fish -c 'fish_command_not_found nosuchcommandxyz' >/dev/null 2>&1 || true; } 2>&1
+        )
+        # milliseconds: the seconds without their decimal point (10# keeps leading zeros decimal)
+        ms=$((10#${user/./} + 10#${sys/./}))
+        if [[ -z "$best" || "$ms" -lt "$best" ]]; then best="$ms"; fi
+    done
+    [[ "$best" -lt "$limit_ms" ]] || bad+=(fast)
+
+    # cowsay: a command of a package in extra that is not installed here
+    out="$(PKG_MANAGER=pacman fish -c 'fish_command_not_found cowsay' 2>&1 || true)"
+    [[ "$out" == *"install with: xdpkg install"* ]] || bad+=(hint)
+
+    echo "${bad[*]:-}"
+}
+
+# probe_dot: dot refuses to add everything and the prompt shows modified dotfiles.
+# Runs against a scratch bare repository and work tree, never the real one; echoes the failed sub-checks: guard prompt.
+probe_dot() {
+    local bad=() tmp bare tree arg rc out staged
+    tmp="$(mktemp -d)"
+    bare="$tmp/bare.git"
+    tree="$tmp/tree"
+    # shellcheck disable=SC2064  # expand now: tmp is local
+    trap "rm -rf '$tmp'" EXIT
+
+    # the dot repository's variables are exported while a Task closes; the scratch git must not see them
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    mkdir -p "$tree"
+    git init --bare -q "$bare"
+    git --git-dir="$bare" config status.showUntrackedFiles no
+    sg() { git --git-dir="$bare" --work-tree="$tree" -c user.name=probe -c user.email=probe@example.invalid "$@"; }
+    echo base >"$tree/t.txt"
+    echo untracked >"$tree/u.txt"
+    sg add t.txt
+    sg commit -q -m init
+
+    # dot.fish is loaded first, then pointed at the scratch pair; the body aborts (exit 97) unless DOT_DIR is the scratch path
+    run_fish() {
+        env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE timeout 20 fish -c "
+            type -q dot; or exit 97
+            set -g DOT_DIR '$bare'
+            set -g DOT_WORK_TREE '$tree'
+            cd '$tree'; or exit 97
+            test \"\$DOT_DIR\" = '$bare'; or exit 97
+            test \"\$DOT_WORK_TREE\" = '$tree'; or exit 97
+            $1" </dev/null 2>/dev/null
+    }
+
+    # guard: each add of everything exits non-zero and stages nothing
+    local guard_ok=1
+    for arg in . -A; do
+        sg reset -q 2>/dev/null || true
+        rc=0
+        run_fish "dot add $arg >/dev/null 2>&1; exit \$status" || rc=$?
+        staged="$(sg diff --cached --name-only)"
+        if [[ "$rc" -eq 0 || "$rc" -eq 97 || -n "$staged" ]]; then guard_ok=0; fi
+    done
+    sg reset -q 2>/dev/null || true
+    [[ "$guard_ok" -eq 1 ]] || bad+=(guard)
+
+    # prompt: !1 while t.txt is modified, nothing once it is committed
+    echo more >>"$tree/t.txt"
+    out="$(run_fish '__dot_prompt' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' || true)"
+    local prompt_ok=1
+    [[ "$out" == *'!1'* ]] || prompt_ok=0
+    sg add t.txt
+    sg commit -q -m change
+    out="$(run_fish '__dot_prompt' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' || true)"
+    [[ -z "${out//[[:space:]]/}" ]] || prompt_ok=0
+    [[ "$prompt_ok" -eq 1 ]] || bad+=(prompt)
+
+    echo "${bad[*]:-}"
+}
+
+# probe_environment: a nested fish holds each PATH entry once, wsl-open maps its argument for explorer.exe, BROWSER names it.
+# Echoes the failed sub-checks: path-once opener browser. Only the --print form of wsl-open runs; no Windows program is called.
+# opener and browser are WSL sub-checks: off WSL both pass.
+probe_environment() {
+    local bad=() tmp dup out opener
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: tmp is local
+    trap "rm -rf '$tmp'" EXIT
+    opener="$here/wsl-open"
+    # the developer's plain environment: nothing of this shell's PATH or fish state leaks into the fish started by fish
+    clean_fish() {
+        env -i HOME="$HOME" USER="${USER:-$(id -un)}" TERM=xterm-256color PATH=/usr/local/bin:/usr/bin:/bin \
+            timeout 20 fish "$@" </dev/null 2>/dev/null
+    }
+
+    # path-once: the inner fish inherits the outer's PATH, so a prepend on every start shows up twice
+    dup="$(clean_fish -c "fish -c 'string join \\n \$PATH'" | sort | uniq -d || true)"
+    [[ -z "$dup" ]] || bad+=(path-once)
+
+    # opener: a missing or non-executable script fails the sub-check cleanly
+    local opener_ok=1 dirw
+    if [[ ! -e /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
+        :
+    elif [[ -x "$opener" ]]; then
+        out="$("$opener" --print https://example.com 2>/dev/null || true)"
+        [[ "$out" == explorer.exe*https://example.com* ]] || opener_ok=0
+        mkdir -p "$tmp/some dir"
+        dirw="$(wslpath -w "$tmp/some dir" 2>/dev/null || true)"
+        out="$("$opener" --print "$tmp/some dir" 2>/dev/null || true)"
+        if [[ -z "$dirw" || "$out" != *"$dirw"* ]]; then opener_ok=0; fi
+    else
+        opener_ok=0
+    fi
+    [[ "$opener_ok" -eq 1 ]] || bad+=(opener)
+
+    # browser: on WSL an interactive fish exports BROWSER=wsl-open; elsewhere nothing to check
+    if [[ -e /proc/sys/fs/binfmt_misc/WSLInterop ]]; then
+        out="$(clean_fish -ic 'echo $BROWSER' || true)"
+        [[ "$out" == wsl-open ]] || bad+=(browser)
+    fi
+
+    echo "${bad[*]:-}"
+}
+
+# probe_palette: fzf, bat and ls take the README palette from an interactive fish.
+# Echoes the failed sub-checks: fzf bat ls. Each variable is read from a fish started with a clean environment.
+probe_palette() {
+    local bad=() v
+    # the developer's plain environment: nothing exported by this shell can make a sub-check pass
+    read_var() {
+        env -i HOME="$HOME" USER="${USER:-$(id -un)}" TERM=xterm-256color PATH=/usr/local/bin:/usr/bin:/bin \
+            timeout 20 fish -ic "echo \$$1" </dev/null 2>/dev/null || true
+    }
+
+    v="$(read_var FZF_DEFAULT_OPTS)"
+    if [[ "$v" != *--color* || "$v" != *'#2d2a2e'* || "$v" != *'#a9dc76'* ]]; then bad+=(fzf); fi
+
+    v="$(read_var BAT_THEME)"
+    [[ "$v" == "Monokai Extended" ]] || bad+=(bat)
+
+    v="$(read_var LS_COLORS)"
+    [[ "$v" == *di=* ]] || bad+=(ls)
+
+    echo "${bad[*]:-}"
+}
+
+# probe_delta: git pages through delta, with less as the fallback where delta is missing.
+# Echoes the failed sub-checks: package pager theme installed. Reads the global git config only; changes nothing.
+probe_delta() {
+    local bad=() v
+    gg() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_CONFIG_GLOBAL git config --global "$@" 2>/dev/null || true; }
+
+    # package: setup-git installs git-delta
+    grep -q 'git-delta' "$here/../modules/setup-git" 2>/dev/null || bad+=(package)
+
+    # pager: core.pager names delta and the less fallback
+    v="$(gg core.pager)"
+    [[ "$v" == *delta* && "$v" == *less* ]] || bad+=(pager)
+
+    # theme: delta shares bat's palette
+    v="$(gg delta.syntax-theme)"
+    [[ "$v" == "Monokai Extended" ]] || bad+=(theme)
+
+    # installed: the binary is in place
+    [[ -x /usr/bin/delta ]] || bad+=(installed)
+
+    echo "${bad[*]:-}"
+}
+
+# probe_prompt_feedback: a long command rings the bell, and a finished prompt collapses to its symbol.
+# Echoes the failed sub-checks: bell transient edge. Reads the developer's real fish config; changes nothing.
+probe_prompt_feedback() {
+    local bad=() out sym
+    # interactive fish may print a greeting; only the bytes asked for are compared
+    fish_out() { timeout 20 fish -ic "$1" </dev/null 2>/dev/null || true; }
+    has_bel() { od -An -b | tr -s ' ' '\n' | grep -qx '007'; }
+
+    # bell: rings for a long command, stays silent for a short one and for nvim
+    local bell_ok=1
+    fish_out 'set -g CMD_DURATION 11000; __long_command_bell make' | has_bel || bell_ok=0
+    if fish_out 'set -g CMD_DURATION 500; __long_command_bell make' | has_bel; then bell_ok=0; fi
+    if fish_out 'set -g CMD_DURATION 11000; __long_command_bell nvim' | has_bel; then bell_ok=0; fi
+    [[ "$bell_ok" -eq 1 ]] || bad+=(bell)
+
+    # transient: the flag is set and the final rendering is the symbol and one space
+    local transient_ok=1
+    out="$(fish_out 'echo $fish_transient_prompt' | tail -n 1)"
+    [[ "$out" == 1 ]] || transient_ok=0
+    out="$(fish_out 'fish_prompt --final-rendering' | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | tail -n 1)"
+    sym='$'
+    [[ "$out" == "$sym " || "$out" == '# ' ]] || transient_ok=0
+    [[ "$transient_ok" -eq 1 ]] || bad+=(transient)
+
+    # edge: the right prompt ends in a space, keeping its last segment off the right edge
+    out="$(fish_out 'false; fish_right_prompt')"
+    [[ "$out" == *' ' ]] || bad+=(edge)
+
+    echo "${bad[*]:-}"
+}
+
+for name in "${probes[@]}"; do
+    if ! in_list "$name" "${all[@]}"; then
+        log_fail "unknown fish probe: $name (known: ${all[*]})"
+        exit 2
+    fi
+done
+
+rc=0
+for name in "${probes[@]}"; do
+    if in_list "$name" "${STUBS[@]}"; then
+        echo "[WARN] not implemented yet: $name"
+        continue
+    fi
+    failed="$("probe_${name//-/_}")"
+    if [[ -z "$failed" ]]; then
+        echo "PASS $name"
+    else
+        echo "FAIL $name: $failed"
+        rc=1
+    fi
+done
+exit "$rc"

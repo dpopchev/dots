@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+readonly FISH_PKG="$(pkg_name fish)"
+# fzf.fish searches with fd and previews with bat; fd is fd-find on Fedora and
+# fd on Arch. curl fetches fisher.
+readonly -a FISH_PLUGIN_DEPS=(
+    "$(pkg_name fzf)"
+    "$(pkg_name fd-find pacman=fd apt=fd-find)"
+    "$(pkg_name bat)"
+    curl
+)
+# What the config calls: the prompt and project (git, tmux), e and EDITOR
+# (neovim), the abbreviations (tree, openssl), the gh-meta sync (rsync), board
+# (uv); python3 and uv for the venvs the prompt shows; pkgfile (pacman only) for
+# the command-not-found hint of the typo-lag handler.
+declare -a FISH_CONFIG_DEPS=(
+    git
+    tmux
+    "$(pkg_name neovim)"
+    tree
+    openssl
+    rsync
+    "$(pkg_name python3 pacman=python)"
+    uv
+)
+if [[ "$PKG_MANAGER" == pacman ]]; then
+    FISH_CONFIG_DEPS+=(pkgfile)
+fi
+readonly -a FISH_CONFIG_DEPS
+readonly -a FISH_REQUIRED_CMDS=(fish fzf fd bat curl git tmux nvim tree openssl rsync python3 uv)
+# Deployed by the dotfiles checkout, fish_plugins included; fisher writes the
+# plugin files next to them, untracked.
+readonly FISH_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+readonly FISHER_PLUGIN_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/fish/fish_plugins"
+readonly FISHER_URL="https://raw.githubusercontent.com/jorgebucaran/fisher/main/functions/fisher.fish"
+
+ensure_fisher() {
+    if fish -c 'functions -q fisher'; then
+        log_done "Already installed: fisher"
+        return 0
+    fi
+
+    log_info "Installing fisher..."
+    run_quiet bash -c "set -o pipefail; curl -fsSL '$FISHER_URL' | fish -c 'source && fisher install jorgebucaran/fisher'"
+    log_done "Installed fisher"
+}
+
+# Install what the deployed fish_plugins file lists, then report each entry.
+sync_fish_plugins() {
+    if [[ ! -f "$FISHER_PLUGIN_FILE" ]]; then
+        log_warn "No $FISHER_PLUGIN_FILE -- check out the dotfiles repository to deploy it."
+        return 0
+    fi
+
+    log_info "Updating fish plugins from $FISHER_PLUGIN_FILE..."
+    run_quiet fish -c 'fisher update'
+    local line
+    while IFS= read -r line; do
+        [[ -z "${line//[[:space:]]/}" || "$line" =~ ^[[:space:]]*# ]] && continue
+        log_done "Installed fish plugin: $line"
+    done < "$FISHER_PLUGIN_FILE"
+}
+
+# Report the login shell and, when it is not fish yet, how to switch; the
+# switch stays a deliberate step. usermod ships with shadow (shadow-utils on
+# Fedora), chsh may not.
+check_login_shell() {
+    local fish_path current
+    fish_path="$(readlink -f -- "$(command -v fish)")"
+    current="$(getent passwd "$USER" | cut -d: -f7)"
+
+    if [[ "$current" == "$fish_path" ]]; then
+        log_done "Login shell is already $fish_path"
+        return 0
+    fi
+
+    log_warn "Login shell is $current; to make fish the default:"
+    if ! grep -qxF "$fish_path" /etc/shells; then
+        log_warn "  echo $fish_path | sudo tee -a /etc/shells"
+    fi
+    log_warn "  sudo usermod --shell $fish_path $USER"
+    log_warn "  then log out and back in (the terminal and tmux start the login shell)"
+    log_warn "  to try it first without switching: exec fish"
+}
+
+# Build the pkgfile database and enable its refresh timer, each only when
+# missing; both need systemd, so skip with a warning without it.
+ensure_pkgfile() {
+    local need_db=0 need_timer=0
+    compgen -G '/var/cache/pkgfile/*.files' >/dev/null || need_db=1
+    systemctl is-enabled --quiet pkgfile-update.timer 2>/dev/null || need_timer=1
+
+    if ((need_db == 0 && need_timer == 0)); then
+        log_done "pkgfile database and timer are ready"
+        return 0
+    fi
+
+    if [[ ! -d /run/systemd/system ]]; then
+        log_warn "systemd is not running; skipping the pkgfile database and timer"
+        return 0
+    fi
+
+    if ((need_db)); then
+        log_info "Building the pkgfile database..."
+        sudo pkgfile --update
+        log_done "Built the pkgfile database"
+    fi
+    if ((need_timer)); then
+        log_info "Enabling pkgfile-update.timer..."
+        sudo systemctl enable --now pkgfile-update.timer
+        log_done "Enabled pkgfile-update.timer"
+    fi
+}
+
+main() {
+    log_info "Starting fish setup..."
+
+    pkg_install "$FISH_PKG" "${FISH_PLUGIN_DEPS[@]}" "${FISH_CONFIG_DEPS[@]}"
+    local cmd
+    for cmd in "${FISH_REQUIRED_CMDS[@]}"; do
+        require_cmd "$cmd"
+    done
+
+    if [[ "$PKG_MANAGER" == pacman ]]; then
+        ensure_pkgfile
+    fi
+
+    if [[ -f "$FISH_CONFIG" ]]; then
+        log_done "Found deployed $FISH_CONFIG"
+    else
+        log_warn "No $FISH_CONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    ensure_fisher
+    sync_fish_plugins
+
+    check_login_shell
+
+    log_done "Fish setup complete!"
+}
+
+main "$@"

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Open a URL, file or directory in the Windows default application through explorer.exe.
+# Usage: wsl-open [--print] TARGET...   (--print echoes the explorer.exe command instead of running it)
+set -Eeuo pipefail
+
+print_only=0
+if [[ "${1:-}" == "--print" ]]; then
+    print_only=1
+    shift
+fi
+
+if [[ $# -eq 0 ]]; then
+    echo "usage: wsl-open [--print] TARGET..." >&2
+    exit 2
+fi
+
+for target in "$@"; do
+    # a URL goes as is; a path becomes its Windows form
+    if [[ "$target" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// || "$target" == mailto:* ]]; then
+        arg="$target"
+    else
+        arg="$(wslpath -w "$target")"
+    fi
+    if [[ "$print_only" -eq 1 ]]; then
+        printf 'explorer.exe %s\n' "$arg"
+    else
+        # explorer.exe exits 1 even when it opened the target
+        explorer.exe "$arg" || true
+    fi
+done

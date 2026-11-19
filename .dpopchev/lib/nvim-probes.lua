@@ -617,6 +617,20 @@ probe("csv-view", function()
   return failed
 end)
 
+-- jsonls: the JSON language server is enabled and runs vscode-json-language-server.
+probe("jsonls", function()
+  local failed = {}
+  if not vim.lsp.is_enabled("jsonls") then
+    table.insert(failed, "enabled")
+  end
+  local cfg = vim.lsp.config["jsonls"]
+  local cmd = cfg and type(cfg.cmd) == "table" and cfg.cmd[1]
+  if cmd ~= "vscode-json-language-server" then
+    table.insert(failed, "cmd")
+  end
+  return failed
+end)
+
 M.probe = probe
 
 _G.NvimProbes = M

@@ -53,7 +53,7 @@ if [[ "$PKG_MANAGER" == pacman ]]; then
 else
     # Unpack the release downloads below.
     NVIM_TOOLS+=(curl tar gzip unzip)
-    NPM_TOOLS+=(yaml-language-server pyright prettier)
+    NPM_TOOLS+=(yaml-language-server pyright prettier vscode-langservers-extracted)
     RELEASE_TOOLS+=(lua-language-server stylua taplo)
     REQUIRED_CMDS+=(curl tar gunzip unzip)
 fi

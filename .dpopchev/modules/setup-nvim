@@ -4,7 +4,7 @@ set -Eeuo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
 
 # Deployed by the dotfiles checkout: init.lua sources ~/.vimrc, and
-# lazy-lock.json pins every plugin.
+# the lock of the host pins every plugin.
 readonly NVIM_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/init.lua"
 readonly VIMRC="${HOME}/.vimrc"
 
@@ -132,19 +132,24 @@ install_release_tools() {
     done
 }
 
-# "Lazy! restore" installs the versions pinned in lazy-lock.json, not the
-# latest; the bang blocks until done, which --headless needs. The bootstrap in
-# lua/config/lazy.lua clones the newest lazy.nvim, which restore then writes
-# into the lockfile: read its pin first, check it out, restore again.
+# "Lazy! restore" installs the versions pinned in the lock of the host, the
+# path nvim reports, not the latest; the bang blocks until done, which
+# --headless needs. The bootstrap in lua/config/lazy.lua clones the newest
+# lazy.nvim, which restore then writes into that lock: read its pin first,
+# check it out, restore again. A host with no tracked lock restores unpinned.
 restore_plugins() {
-    local lock lazy_dir lazy_pin
-    lock="$(dirname -- "$NVIM_CONFIG")/lazy-lock.json"
+    local lock lazy_dir lazy_pin=""
+    lock="$(nvim --headless -c 'lua io.write("\n" .. require("lazy.core.config").options.lockfile .. "\n")' -c qa 2>/dev/null | tail -n 1)"
     lazy_dir="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim"
-    lazy_pin="$(grep -oP '"lazy\.nvim":.*"commit": "\K[0-9a-f]+' "$lock")"
+    if [[ -f "$lock" ]]; then
+        lazy_pin="$(grep -oP '"lazy\.nvim":.*"commit": "\K[0-9a-f]+' "$lock")"
+    else
+        log_warn "The host has no tracked lock (${lock:-no path reported}); restoring without the lazy.nvim pin."
+    fi
 
-    log_info "Restoring nvim plugins from lazy-lock.json (headless)..."
+    log_info "Restoring nvim plugins from the lock of the host (headless)..."
     run_quiet nvim --headless "+Lazy! restore" +qa
-    if [[ "$(git -C "$lazy_dir" rev-parse HEAD)" != "$lazy_pin" ]]; then
+    if [[ -n "$lazy_pin" && "$(git -C "$lazy_dir" rev-parse HEAD)" != "$lazy_pin" ]]; then
         run_quiet git -C "$lazy_dir" checkout -q "$lazy_pin"
         run_quiet nvim --headless "+Lazy! restore" +qa
     fi

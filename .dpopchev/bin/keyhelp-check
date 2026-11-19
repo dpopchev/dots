@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Check keyhelp on a sway-style and a tmux-style fixture: the sheet and the lint count; prints PASS or the diff.
+set -Eeuo pipefail
+
+here="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+cat >"$tmp/sway.conf" <<'EOF'
+set $mod Mod4
+### Windows
+## open a terminal
+bindsym $mod+Return exec alacritty
+## focus left/down/up/right
+bindsym $mod+h focus left
+bindsym $mod+j focus down
+bindsym $mod+k focus up
+bindsym $mod+l focus right
+
+bindsym $mod+q kill
+## resize mode
+mode "resize: hjkl" {
+    ## shrink width
+    bindsym h resize shrink width 10px
+    ## leave
+    bindsym Escape mode "default"
+}
+bindsym --locked {
+    ## play or pause
+    XF86AudioPlay exec playerctl play-pause
+    # next track
+    XF86AudioNext exec playerctl next
+}
+## lid close: lock the screen
+bindswitch --reload --locked lid:on exec lock.sh
+EOF
+
+cat >"$tmp/tmux.conf" <<'EOF'
+set -g prefix C-\\
+### Prefix
+## send the prefix
+bind C-\\ send-prefix
+### Panes
+bind -n M-v split-window -v ## split below
+bind -n M-s split-window -h ## split beside
+## resize mode
+bind -n M-r switch-client -T resize
+bind -T resize h resize-pane -L 5 \; switch-client -T resize ## shrink left
+## pane menu
+bind -T panemode s if-shell -F '#{==:#{window_panes},1}' {
+    split-window -h
+} {
+    select-layout main-vertical
+}
+bind '"' split-window -v
+## go to window 1-3
+bind -n M-1 select-window -t :1
+bind -n M-2 select-window -t :2
+bind -n M-3 select-window -t :3
+
+bind 1 if-shell 'tmux list-windows -F "##{window_index}"' '' ''
+EOF
+
+cat >"$tmp/expected" <<'EOF'
+WINDOWS
+
+  Win+Return     open a terminal
+  Win+h/j/k/l    focus left/down/up/right
+  Win+q          kill
+  resize mode:
+    h            shrink width
+    Escape       leave
+  XF86AudioPlay  play or pause
+  XF86AudioNext  exec playerctl next
+  lid:on         lid close: lock the screen
+
+PREFIX
+
+  prefix C-\     send the prefix
+
+PANES
+
+  M-v            split below
+  M-s            split beside
+  M-r            resize mode
+  resize h       shrink left
+  panemode s     pane menu
+  prefix "       split-window -v
+  M-1/2/3        go to window 1-3
+  prefix 1       if-shell 'tmux list-windows -F "##{window_index}"' '' ''
+4 undocumented
+EOF
+
+{
+    "$here/keyhelp" "$tmp/sway.conf" "$tmp/tmux.conf"
+    "$here/keyhelp" --lint "$tmp/sway.conf" "$tmp/tmux.conf" | tail -1
+} >"$tmp/actual"
+
+diff -u "$tmp/expected" "$tmp/actual" || exit 1
+
+# Live case: every non-mouse key of list-keys -T prefix and -T root shows in the sheet.
+# Interface (implemented by keyhelp, W-067 T-117): keyhelp --tmux-live FILE... appends the
+# keys the server binds that no FILE documents, one row per key, shown as keyhelp shows
+# config keys (prefix K for the prefix table, K bare for root); the server is the tmux
+# -L "$KEYHELP_TMUX_SOCKET" one when that variable is set, else the default server.
+# This case runs only on its own socket, with a scratch HOME so tpm never loads.
+sock=keyhelp-check
+mkdir -p "$tmp/home"
+: >"$tmp/empty.conf"
+trap 'tmux -L "$sock" kill-server 2>/dev/null || true; rm -rf "$tmp"' EXIT
+HOME="$tmp/home" tmux -L "$sock" -f /dev/null new-session -d
+# one non-mouse root key, so the root half of the case counts at least one key
+HOME="$tmp/home" tmux -L "$sock" bind -n M-F12 display-message keyhelp-check
+HOME="$tmp/home" KEYHELP_TMUX_SOCKET="$sock" "$here/keyhelp" --tmux-live "$tmp/empty.conf" \
+    >"$tmp/live" 2>"$tmp/live.err" || true
+
+# the keys of the sheet: the text of each row up to its two-space gap
+awk '{ sub(/^ +/, ""); i = index($0, "  "); print (i ? substr($0, 1, i - 1) : $0) }' \
+    "$tmp/live" | sort -u >"$tmp/sheet_keys"
+
+live_fail=0
+for t in prefix root; do
+    # list-keys: bind-key [-r] -T TABLE KEY COMMAND; a key's \ escapes dropped, mouse keys skipped
+    HOME="$tmp/home" tmux -L "$sock" list-keys -T "$t" |
+        awk -v t="$t" '{
+            for (i = 1; i < NF && $i != "-T"; i++) ;
+            key = $(i + 2); sub(/^\\/, "", key)
+            if (key ~ /^([CMS]-)*(Mouse|Wheel|Double|Triple|Secondary)/) next
+            print (t == "prefix" ? "prefix " key : key)
+        }' | sort -u >"$tmp/want_$t"
+    missing="$(comm -23 "$tmp/want_$t" "$tmp/sheet_keys")"
+    count="$(printf '%s' "$missing" | command grep -c . || true)"
+    echo "live $t: $count of $(wc -l <"$tmp/want_$t") keys missing from the sheet"
+    if ((count > 0)); then
+        live_fail=1
+        printf '%s\n' "$missing" | head -5 | sed 's/^/  missing: /'
+    fi
+done
+[[ -s "$tmp/live.err" ]] && head -3 "$tmp/live.err" | sed 's/^/  keyhelp: /'
+
+if ((live_fail)); then
+    echo FAIL
+    exit 1
+fi
+echo PASS

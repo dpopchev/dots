@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+# Deployed by the dotfiles checkout, ~/.tmux/scripts and the help popup with it.
+readonly TMUX_CONFIG="${HOME}/.tmux.conf"
+readonly PLUGIN_DIR="${HOME}/.tmux/plugins"
+
+# git clones the plugins; fzf drives the M-/ session picker; hostname feeds
+# tmux-resurrect saves. tmux-yank copies through clip.exe on WSL2 and through
+# wl-clipboard under sway, so main adds wl-clipboard off WSL. lazygit serves
+# the M-g popup; only pacman packages it, so main adds it there and downloads
+# the GitHub release elsewhere.
+readonly -a TMUX_DEPS=(
+    "$(pkg_name tmux)"
+    git
+    "$(pkg_name fzf)"
+    "$(pkg_name hostname pacman=inetutils apt=hostname)"
+)
+
+# The @plugin lines of .tmux.conf, as owner/name.
+config_plugins() {
+    grep -oP "^set(-option)? -g @plugin '\K[^']+" "$TMUX_CONFIG"
+}
+
+# Clone each plugin as TPM's install would, without a running tmux server:
+# TPM's own installer talks to the default server, which holds live sessions.
+# FORCE=1 pulls the latest of every plugin already cloned.
+install_plugins() {
+    local plugin dir
+    mkdir -p "$PLUGIN_DIR"
+    while read -r plugin; do
+        dir="$PLUGIN_DIR/${plugin##*/}"
+        if [[ -d "$dir/.git" ]]; then
+            if [[ -n "${FORCE:-}" ]]; then
+                run_quiet git -C "$dir" pull --ff-only --quiet
+                log_done "Updated tmux plugin: $plugin"
+            else
+                log_done "Already installed: $plugin (FORCE=1 to update)"
+            fi
+        elif [[ -e "$dir" ]]; then
+            log_fail "Path exists but is not a git repository: $dir"
+            exit 1
+        else
+            log_info "Installing tmux plugin: $plugin"
+            run_quiet git clone --depth 1 --quiet "https://github.com/$plugin" "$dir"
+            log_done "Installed tmux plugin: $plugin"
+        fi
+    done < <(config_plugins)
+}
+
+# lazygit where no package ships it: the latest GitHub release, linux x86_64,
+# into ~/.local/bin, which config.fish puts on PATH. FORCE=1 re-downloads it.
+readonly BIN_DIR="${HOME}/.local/bin"
+
+fetch_lazygit() {
+    local tag
+    tag="$(latest_tag jesseduffield/lazygit)"
+    curl -fsSL -o "$1/lazygit.tar.gz" "https://github.com/jesseduffield/lazygit/releases/download/$tag/lazygit_${tag#v}_linux_x86_64.tar.gz"
+    tar -xzf "$1/lazygit.tar.gz" -C "$BIN_DIR" lazygit
+}
+
+install_lazygit_release() {
+    if [[ "$(uname -m)" != x86_64 ]]; then
+        log_warn "The lazygit release is fetched for x86_64 only; install lazygit (the M-g popup) by hand."
+        return 0
+    fi
+    if { command -v lazygit >/dev/null 2>&1 || [[ -x "$BIN_DIR/lazygit" ]]; } && [[ -z "${FORCE:-}" ]]; then
+        log_done "Already installed: lazygit (FORCE=1 to update)"
+        return 0
+    fi
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064 # expand now: tmp_dir is local
+    trap "rm -rf '$tmp_dir'" RETURN
+    mkdir -p "$BIN_DIR"
+    log_info "Downloading the latest lazygit release..."
+    fetch_lazygit "$tmp_dir"
+    log_done "Installed lazygit into $BIN_DIR"
+}
+
+main() {
+    log_info "Starting tmux setup..."
+
+    local -a deps=("${TMUX_DEPS[@]}")
+    local -a cmds=(tmux git fzf hostname)
+    if ! is_wsl; then
+        deps+=("$(pkg_name wl-clipboard)")
+        cmds+=(wl-copy)
+    fi
+    if [[ "$PKG_MANAGER" == pacman ]]; then
+        deps+=(lazygit)
+        cmds+=(lazygit)
+    else
+        # Unpack the release download.
+        deps+=(curl tar gzip)
+        cmds+=(curl tar)
+    fi
+
+    pkg_install "${deps[@]}"
+    local cmd
+    for cmd in "${cmds[@]}"; do
+        require_cmd "$cmd"
+    done
+
+    if [[ "$PKG_MANAGER" != pacman ]]; then
+        install_lazygit_release
+    fi
+
+    if [[ -f "$TMUX_CONFIG" ]]; then
+        log_done "Found deployed $TMUX_CONFIG"
+        install_plugins
+    else
+        log_warn "No $TMUX_CONFIG -- check out the dotfiles repository, then re-run this module."
+    fi
+
+    log_done "tmux setup complete! In a running tmux, prefix r reloads the config."
+}
+
+main "$@"

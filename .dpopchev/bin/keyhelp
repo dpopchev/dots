@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# Print a key sheet from sway or tmux config files, built from their ### and ## comments.
+#
+# Usage: keyhelp [--table TABLE] FILE...          the sheet, one section per ### Title line
+#        keyhelp [--table TABLE] --lint FILE...   each undocumented binding as file:line, then "N undocumented"
+#
+# The grammar, the same for sway and tmux:
+#   ### Title          opens a section (a file without one is its own section)
+#   ## text            describes the binding on the next line; consecutive ## lines join;
+#                      one ## line above a run of consecutive bindings describes the run
+#                      as one row listing every key of it
+#   bind ... ## text   an inline description (tmux reads # to the end of the line)
+#   mode "x" {         a sway mode: a sub-section until its closing brace, titled by the
+#                      ## line above it or by the mode name up to its first colon
+#   bindsym {          a sway block: one binding per line until its closing brace
+#   bindswitch ...     a sway switch binding, read like bindsym: flags (--reload --locked)
+#                      skipped, the switch name (lid:on) is its key
+#   --table TABLE      a file of KEY<TAB>TEXT lines (# comments allowed): the text of a binding
+#                      that has no ## line, keyed by the key as printed (Win+Pause); for keys
+#                      bound in files that are not ours, such as Fedora's config.d
+# An undocumented binding prints its command. Sway variables set to one word ($mod,
+# $left) are substituted; Mod4 prints as Win and Mod1 as Alt.
+set -Eeuo pipefail
+
+lint=0
+table=""
+live=""
+while (($# > 0)); do
+    case "$1" in
+        --lint) lint=1; shift ;;
+        --tmux-live) live=1; shift ;;
+        --table)
+            if (($# < 2)) || [[ ! -r "$2" ]]; then
+                echo "keyhelp: --table needs a readable file" >&2
+                exit 2
+            fi
+            table="$2"; shift 2 ;;
+        *) break ;;
+    esac
+done
+if (($# == 0)); then
+    echo "usage: keyhelp [--lint] [--table TABLE] FILE..." >&2
+    exit 2
+fi
+for file in "$@"; do
+    if [[ ! -r "$file" ]]; then
+        echo "keyhelp: cannot read $file" >&2
+        exit 2
+    fi
+done
+
+live_file=""
+if [[ -n "$live" ]]; then
+    # read-only: list-keys of the prefix and root tables, notes (N) and commands (C), mouse keys skipped
+    live_file="$(mktemp)"
+    trap 'rm -f "$live_file"' EXIT
+    tm=(tmux)
+    [[ -n "${KEYHELP_TMUX_SOCKET:-}" ]] && tm=(tmux -L "$KEYHELP_TMUX_SOCKET")
+    for t in prefix root; do
+        {
+            "${tm[@]}" list-keys -N -P "" -T "$t" | awk -v t="$t" '
+                { k = $1; $1 = ""; sub(/^ +/, ""); print "N\t" t "\t" k "\t" $0 }'
+            "${tm[@]}" list-keys -T "$t" | awk -v t="$t" '
+                {
+                    for (i = 1; i < NF && $i != "-T"; i++) ;
+                    key = $(i + 2); sub(/^\\/, "", key)
+                    if (key ~ /^([CMS]-)*(Mouse|Wheel|Double|Triple|Secondary)/) next
+                    cmd = ""; for (j = i + 3; j <= NF; j++) cmd = cmd (cmd == "" ? "" : " ") $j
+                    print "C\t" t "\t" key "\t" cmd
+                }'
+        } >>"$live_file" || { echo "keyhelp: tmux list-keys failed" >&2; exit 1; }
+    done
+fi
+
+exec awk -v lint="$lint" -v table="$table" -v live_file="$live_file" '
+BEGIN {
+    while (live_file != "" && (getline lline < live_file) > 0) {
+        split(lline, lf, "\t")
+        if (lf[1] == "N") lnote[lf[2], lf[3]] = lf[4]
+        else { nlive++; ltab[nlive] = lf[2]; lkey[nlive] = lf[3]; lcmd[nlive] = lf[4] }
+    }
+    while (table != "" && (getline tline < table) > 0) {
+        if (tline ~ /^[ \t]*(#|$)/) continue
+        tab = index(tline, "\t")
+        if (tab > 1) tdesc[substr(tline, 1, tab - 1)] = substr(tline, tab + 1)
+    }
+}
+function continued(s,   n) {
+    n = 0
+    while (n < length(s) && substr(s, length(s) - n, 1) == "\\") n++
+    return n % 2 == 1
+}
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function default_section(path,   name) {
+    name = path; sub(/.*\//, "", name); sub(/^\./, "", name)
+    sub(/^[0-9]+-/, "", name); sub(/\.conf$/, "", name)
+    return toupper(name)
+}
+function pretty(key,   name, i) {
+    for (name in vars) gsub("\\$" name "\\>", vars[name], key)
+    gsub(/Mod4/, "Win", key); gsub(/Mod1/, "Alt", key)
+    while ((i = index(key, "\\\\")) > 0) key = substr(key, 1, i - 1) "\\" substr(key, i + 2)
+    if (key ~ /^".*"$/ || key ~ /^\x27.*\x27$/) key = substr(key, 2, length(key) - 2)
+    return key
+}
+# a key up to and including its last separator (+, - or a space) before its last
+# character: Win+Shift+h -> Win+Shift+, M-1 -> M-, prefix 1 -> "prefix "; "" when none
+function key_prefix(key,   i, c) {
+    for (i = length(key) - 1; i >= 1; i--) {
+        c = substr(key, i, 1)
+        if (c == "+" || c == "-" || c == " ") return substr(key, 1, i)
+    }
+    return ""
+}
+# the keys of a run: prefix + suffixes joined by / when all share the prefix, else spaced
+function merge(keys, n,   prefix, i, out, same) {
+    if (n == 1) return keys[1]
+    prefix = key_prefix(keys[1])
+    same = (prefix != "")
+    for (i = 2; i <= n && same; i++) if (key_prefix(keys[i]) != prefix) same = 0
+    if (same) {
+        out = keys[1]
+        for (i = 2; i <= n; i++) out = out "/" substr(keys[i], length(prefix) + 1)
+        return out
+    }
+    out = keys[1]
+    for (i = 2; i <= n; i++) out = out " " keys[i]
+    return out
+}
+function add_row(key, desc, cmd,   documented) {
+    rows++
+    rsec[rows] = section; rsub[rows] = sub_title
+    rkeys[rows, 1] = key; rcount[rows] = 1
+    documented = (desc != "")
+    rtext[rows] = documented ? desc : trim(cmd)
+    if (!documented && length(rtext[rows]) > 60) rtext[rows] = substr(rtext[rows], 1, 57) "..."
+    if (!documented) {
+        undocumented++
+        if (lint) print FILENAME ":" FNR ": " key
+    }
+    return rows
+}
+function binding(key, cmd, inline_desc,   plain) {
+    plain = key; gsub(/\\/, "", plain); covered[plain] = 1
+    if (inline_desc != "") { run = 0; add_row(key, inline_desc, cmd); pending = ""; return }
+    if (pending != "") { run = add_row(key, pending, cmd); pending = ""; return }
+    if (run) { rcount[run]++; rkeys[run, rcount[run]] = key; return }
+    add_row(key, (key in tdesc) ? tdesc[key] : "", cmd)
+}
+# split off an inline " ## text", returning the text and leaving the binding in line_body
+function inline_part(line,   m) {
+    line_body = line
+    if (match(line, /[ \t]##[ \t]+[^ \t].*$/)) {
+        m = substr(line, RSTART, RLENGTH)
+        line_body = substr(line, 1, RSTART - 1)
+        sub(/^[ \t]##[ \t]+/, "", m)
+        return trim(m)
+    }
+    return ""
+}
+FNR == 1 {
+    section = default_section(FILENAME); sub_title = ""; depth = 0
+    pending = ""; run = 0; delete kind
+}
+{
+    # a line ending in an odd number of backslashes continues on the next one (Fedora
+    # config.d); an even number is an escaped backslash (tmux: set -g prefix C-\\)
+    while (continued($0) && (getline next_line) > 0) $0 = substr($0, 1, length($0) - 1) " " trim(next_line)
+    line = $0
+    stripped = trim(line)
+}
+stripped ~ /^###[ \t]/ {
+    section = trim(substr(stripped, 4)); pending = ""; run = 0; next
+}
+stripped ~ /^##[ \t]/ {
+    text = trim(substr(stripped, 3))
+    pending = (pending == "") ? text : pending " " text
+    run = 0; next
+}
+# sway: set $name value, substituted into keys when the value is one word
+stripped ~ /^set \$[A-Za-z_][A-Za-z0-9_]* / {
+    n = split(stripped, w, /[ \t]+/)
+    name = substr(w[2], 2)
+    value = trim(substr(stripped, index(stripped, w[2]) + length(w[2])))
+    if (n == 3) vars[name] = value
+    modes[name] = value
+}
+# a closing brace ends the innermost block
+stripped ~ /^}/ {
+    if (depth > 0) {
+        if (kind[depth] == "mode") sub_title = ""
+        depth--
+    }
+    pending = ""; run = 0
+    if (stripped ~ /\{$/) { depth++; kind[depth] = "other" }
+    next
+}
+# sway: mode "name" { or mode $var {
+stripped ~ /^mode .*\{$/ {
+    name = stripped; sub(/^mode[ \t]+/, "", name); sub(/[ \t]*\{$/, "", name)
+    gsub(/"/, "", name)
+    if (name ~ /^\$/ && (substr(name, 2) in modes)) name = modes[substr(name, 2)]
+    gsub(/"/, "", name); sub(/[:?].*/, "", name)
+    sub_title = (pending != "") ? pending : name
+    depth++; kind[depth] = "mode"; pending = ""; run = 0; next
+}
+# sway: bindsym [--flags] { ... }
+stripped ~ /^bindsym([ \t]+--[^ \t]+)*[ \t]*\{$/ {
+    depth++; kind[depth] = "bindsym"; run = 0; next
+}
+# a line inside a bindsym block is KEY COMMAND
+depth > 0 && kind[depth] == "bindsym" && stripped != "" && stripped !~ /^#/ {
+    desc = inline_part(stripped)
+    n = split(line_body, w, /[ \t]+/)
+    i = 1; while (w[i] == "") i++
+    key = w[i]
+    cmd = trim(substr(trim(line_body), length(key) + 1))
+    binding(pretty(key), cmd, desc)
+    next
+}
+# sway: bindsym [--flags] KEY COMMAND
+stripped ~ /^bindsym[ \t]/ {
+    desc = inline_part(stripped)
+    n = split(trim(line_body), w, /[ \t]+/)
+    i = 2; while (i <= n && w[i] ~ /^--/) i++
+    key = w[i]
+    cmd = trim(line_body); sub(/^bindsym[ \t]+/, "", cmd)
+    while (cmd ~ /^--[^ \t]+[ \t]+/) sub(/^--[^ \t]+[ \t]+/, "", cmd)
+    cmd = trim(substr(cmd, length(key) + 1))
+    binding(pretty(key), cmd, desc)
+    if (stripped ~ /\{$/) { depth++; kind[depth] = "other" }
+    next
+}
+# sway: bindswitch [--flags] SWITCH COMMAND, the switch name (lid:on) is the key
+stripped ~ /^bindswitch[ \t]/ {
+    desc = inline_part(stripped)
+    n = split(trim(line_body), w, /[ \t]+/)
+    i = 2; while (i <= n && w[i] ~ /^--/) i++
+    key = w[i]
+    cmd = ""; for (j = i + 1; j <= n; j++) cmd = cmd (cmd == "" ? "" : " ") w[j]
+    binding(pretty(key), cmd, desc)
+    next
+}
+# tmux: bind[-key] [-n] [-r] [-T table] [-N note] KEY COMMAND
+stripped ~ /^bind(-key)?[ \t]/ {
+    desc = inline_part(stripped)
+    n = split(trim(line_body), w, /[ \t]+/)
+    table = "prefix"; i = 2
+    while (i <= n && w[i] ~ /^-/) {
+        if (w[i] == "-T" || w[i] == "-N") { if (w[i] == "-T") table = w[i + 1]; i += 2; continue }
+        if (w[i] ~ /n/) table = "root"
+        i++
+    }
+    key = w[i]
+    cmd = ""; for (j = i + 1; j <= n; j++) cmd = cmd (cmd == "" ? "" : " ") w[j]
+    shown = pretty(key)
+    if (table == "prefix") shown = "prefix " shown
+    else if (table != "root") shown = table " " shown
+    binding(shown, cmd, desc)
+    if (stripped ~ /\{$/) { depth++; kind[depth] = "other" }
+    next
+}
+# any other line (blank, a plain comment, a setting) ends a run and drops a pending ##
+{
+    if (stripped ~ /\{$/) { depth++; kind[depth] = "other" }
+    pending = ""; run = 0
+}
+END {
+    if (lint) { print undocumented + 0 " undocumented"; exit }
+    # live keys no config row covers, one section per table, after the documented rows
+    for (tbl = 1; tbl <= 2; tbl++) {
+        name = (tbl == 1) ? "prefix" : "root"
+        for (l = 1; l <= nlive; l++) {
+            if (ltab[l] != name) continue
+            shown = (name == "prefix") ? "prefix " lkey[l] : lkey[l]
+            plain = shown; gsub(/\\/, "", plain)
+            if (plain in covered) continue
+            section = "live " name " keys"; sub_title = ""
+            add_row(shown, ((name SUBSEP lkey[l]) in lnote) ? lnote[name, lkey[l]] : "", lcmd[l])
+        }
+    }
+    width = 0
+    for (r = 1; r <= rows; r++) {
+        delete ks
+        for (k = 1; k <= rcount[r]; k++) ks[k] = rkeys[r, k]
+        rkey[r] = merge(ks, rcount[r])
+        if (length(rkey[r]) > width && length(rkey[r]) <= 28) width = length(rkey[r])
+    }
+    last_sec = ""; last_sub = ""
+    for (r = 1; r <= rows; r++) {
+        if (rsec[r] != last_sec) {
+            if (r > 1) print ""
+            print toupper(rsec[r])
+            print ""
+            last_sec = rsec[r]; last_sub = ""
+        }
+        indent = "  "
+        if (rsub[r] != "") {
+            if (rsub[r] != last_sub) print "  " rsub[r] ":"
+            indent = "    "
+        }
+        last_sub = rsub[r]
+        pad = width - (rsub[r] != "" ? 2 : 0)
+        if (length(rkey[r]) > pad) printf "%s%s\n%s%-*s  %s\n", indent, rkey[r], indent, pad, "", rtext[r]
+        else printf "%s%-*s  %s\n", indent, pad, rkey[r], rtext[r]
+    }
+}
+' "$@"

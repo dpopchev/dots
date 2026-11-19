@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+# Run the tmux probes; prints PASS, FAIL or [WARN] not implemented yet per probe, exit 1 on a FAIL, 2 on an unknown probe.
+# Usage: tmux-check [PROBE...]   (default: all); the config is $TMUX_CONF (default: ~/.tmux.conf).
+set -Eeuo pipefail
+
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=../lib/log.sh
+source "$here/../lib/log.sh"
+
+all=(borders terminal session-order copy-mode popups restore)
+# Probes without a body yet; each prints the [WARN] line.
+STUBS=()
+
+conf="${TMUX_CONF:-$HOME/.tmux.conf}"
+tmp=""
+sock="tmux-check"
+out="tmux-check-out"
+
+cleanup() {
+    # Only the isolated sockets are addressed; the default tmux server is never touched.
+    tmux -L "$out" kill-server 2>/dev/null || true
+    tmux -L "$sock" kill-server 2>/dev/null || true
+    [[ -z "$tmp" ]] || rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+probes=("$@")
+[[ ${#probes[@]} -gt 0 ]] || probes=("${all[@]}")
+
+in_list() {
+    local needle="$1" item
+    shift
+    for item in "$@"; do [[ "$item" == "$needle" ]] && return 0; done
+    return 1
+}
+
+for name in "${probes[@]}"; do
+    if ! in_list "$name" "${all[@]}"; then
+        log_fail "unknown tmux probe: $name (known: ${all[*]})"
+        exit 2
+    fi
+done
+
+# Start the isolated server; HOME is a scratch dir so tpm and its plugins never load.
+# Runs in the main shell (not a probe subshell) so the cleanup trap sees $tmp.
+server_ok=0
+start_server() {
+    tmp="$(mktemp -d)"
+    HOME="$tmp" tmux -L "$sock" -f "$conf" new-session -d -s check -x 120 -y 40 && server_ok=1
+}
+
+# Prints the names of the failed sub-checks on stdout, the detail on stderr.
+probe_borders() {
+    local failed=() status format style frame line rest
+    local green=$'38;2;169;220;118' grey=$'38;2;91;89;92' heavy=$'━'
+    local total=0 painted=0 greens=0
+
+    if [[ "$server_ok" -ne 1 ]]; then
+        log_fail "tmux did not start on $conf"
+        echo "status format style frame layout"
+        return 0
+    fi
+
+    status="$(tmux -L "$sock" show -gv pane-border-status)"
+    [[ "$status" == "top" ]] || failed+=(status)
+
+    format="$(tmux -L "$sock" show -gv pane-border-format)"
+    [[ -n "$format" && "$format" == *pane_index* ]] || failed+=(format)
+
+    style="$(tmux -L "$sock" show -gv pane-active-border-style)"
+    [[ "$style" == *'#a9dc76'* ]] || failed+=(style)
+
+    # Rendered frame: a real client attached from inside a second isolated server.
+    tmux -L "$sock" split-window -v -t check
+    tmux -L "$sock" select-pane -U -t check
+    if ! HOME="$tmp" tmux -L "$out" -f /dev/null new-session -d -x 80 -y 22 \
+        "env -u TMUX HOME=$tmp tmux -L $sock attach"; then
+        log_fail "the outer tmux did not start"
+        failed+=(frame layout)
+    else
+        sleep 1
+        frame="$(tmux -L "$out" capture-pane -p -e)"
+        while IFS= read -r line; do
+            [[ "$line" == *"$heavy"* ]] || continue
+            total=$((total + 1))
+            [[ "$line" == *"$green"* ]] && painted=$((painted + 1))
+        done <<<"$frame"
+        [[ "$total" -eq 2 && "$painted" -eq 2 ]] || failed+=(frame)
+
+        # Layout change: side by side, the one top line holds a segment per pane; only the active (left) one stays green.
+        tmux -L "$sock" select-layout -t check even-horizontal
+        sleep 1
+        frame="$(tmux -L "$out" capture-pane -p -e)"
+        local grey_seen=1
+        while IFS= read -r line; do
+            [[ "$line" == *"$heavy"* ]] || continue
+            rest="$line"
+            while [[ "$rest" == *"$green"* ]]; do
+                greens=$((greens + 1))
+                rest="${rest#*"$green"}"
+            done
+            [[ "$line" == *"$grey"* ]] || grey_seen=0
+        done <<<"$frame"
+        [[ "$greens" -eq 1 && "$grey_seen" -eq 1 ]] || failed+=(layout)
+    fi
+
+    echo "pane-border-format: $format" >&2
+    echo "${failed[*]}"
+}
+
+probe_copy_mode() {
+    local failed=() keys scroll lint
+
+    if [[ "$server_ok" -ne 1 ]]; then
+        log_fail "tmux did not start on $conf"
+        echo "incremental scrollbar prompt-jump documented"
+        return 0
+    fi
+
+    keys="$(tmux -L "$sock" list-keys -T copy-mode-vi)"
+
+    # incremental: / and ? search as you type.
+    grep -Eq '^bind-key +-T copy-mode-vi +/ .*search-forward-incremental' <<<"$keys" &&
+        grep -Eq '^bind-key +-T copy-mode-vi +\\?\? .*search-backward-incremental' <<<"$keys" ||
+        failed+=(incremental)
+
+    # scrollbar: panes show a scrollbar in copy mode only.
+    scroll="$(tmux -L "$sock" show -gwv pane-scrollbars)"
+    [[ "$scroll" == "modal" ]] || failed+=(scrollbar)
+
+    # prompt-jump: one binding per direction between shell prompts.
+    grep -q 'previous-prompt' <<<"$keys" && grep -q 'next-prompt' <<<"$keys" ||
+        failed+=(prompt-jump)
+
+    # documented: every binding of the tracked config is described for keyhelp.
+    lint="$("$here/keyhelp" --lint "$conf" 2>&1 | tail -n 1 || true)"
+    [[ "$lint" == *"0 undocumented" ]] || failed+=(documented)
+
+    echo "pane-scrollbars: ${scroll:-unset}; keyhelp: ${lint:-none}" >&2
+    echo "${failed[*]}"
+}
+
+probe_popups() {
+    local failed=() keys lint
+
+    if [[ "$server_ok" -ne 1 ]]; then
+        log_fail "tmux did not start on $conf"
+        echo "package lazygit-key scratch-key documented"
+        return 0
+    fi
+
+    # package: setup-tmux names lazygit and setup-nvim no longer downloads it (read as text).
+    grep -q 'lazygit' "$here/../modules/setup-tmux" &&
+        ! grep -q 'fetch_lazygit' "$here/../modules/setup-nvim" ||
+        failed+=(package)
+
+    keys="$(tmux -L "$sock" list-keys -T root)"
+
+    # lazygit-key: a root-table display-popup binding that runs lazygit.
+    grep -E 'display-popup' <<<"$keys" | grep -q 'lazygit' || failed+=(lazygit-key)
+
+    # scratch-key: a root-table display-popup binding that opens a session called scratch.
+    grep -E 'display-popup' <<<"$keys" | grep -Eq '(^|[^[:alnum:]_-])scratch([^[:alnum:]_-]|$)' ||
+        failed+=(scratch-key)
+
+    # documented: every binding of the tracked config is described for keyhelp.
+    lint="$("$here/keyhelp" --lint "$conf" 2>&1 | tail -n 1 || true)"
+    [[ "$lint" == *"0 undocumented" ]] || failed+=(documented)
+
+    echo "keyhelp: ${lint:-none}" >&2
+    echo "${failed[*]}"
+}
+
+probe_restore() {
+    local failed=() work state count procs
+
+    # session: two files opened and left, then SessionRestore brings both back (scratch state dir, dummy TMUX).
+    work="$tmp/restore-work"
+    state="$tmp/restore-state"
+    mkdir -p "$work" "$state"
+    : >"$work/a.txt"
+    : >"$work/b.txt"
+    (
+        cd "$work"
+        export XDG_STATE_HOME="$state" TMUX=tmux-check-dummy NVIM_SESSION=tmux-check
+        unset TMUX_PANE
+        timeout 30 nvim --headless a.txt b.txt -c qa >/dev/null 2>&1 || true
+    )
+    count="$(
+        cd "$work"
+        export XDG_STATE_HOME="$state" TMUX=tmux-check-dummy NVIM_SESSION=tmux-check
+        unset TMUX_PANE
+        timeout 30 nvim --headless -c SessionRestore \
+            -c 'lua io.stdout:write(#vim.fn.getbufinfo({ buflisted = 1 }))' -c qa 2>/dev/null || true
+    )"
+    [[ "$count" == "2" ]] || failed+=(session)
+
+    # strategy: tmux-resurrect restarts an nvim pane with the session command.
+    procs=""
+    if [[ "$server_ok" -eq 1 ]]; then
+        procs="$(tmux -L "$sock" show -gv @resurrect-processes 2>/dev/null || true)"
+    fi
+    [[ "$procs" == *'nvim->nvim +SessionRestore'* ]] || failed+=(strategy)
+
+    echo "session buffers: ${count:-none}; @resurrect-processes: ${procs:-unset}" >&2
+    echo "${failed[*]}"
+}
+
+# Run the picker in a detached window of session one (stdout to $1), send the keys $2.. one by one, wait for the window to close; reads $pick, $sock and TMUX from the caller.
+run_picker() {
+    local file="$1" key win
+    shift
+    : >"$file"
+    win="$(tmux -L "$sock" new-window -d -P -F '#{window_id}' -t one: "'$pick' --pick >'$file'")"
+    for _ in $(seq 25); do
+        tmux -L "$sock" capture-pane -p -t "$win" 2>/dev/null | grep -q 'session> ' && break
+        sleep 0.2
+    done
+    for key in "$@"; do
+        tmux -L "$sock" send-keys -t "$win" "$key" 2>/dev/null || true
+        sleep 0.2
+    done
+    for _ in $(seq 25); do
+        tmux -L "$sock" list-windows -t one: -F '#{window_id}' | grep -qx "$win" || break
+        sleep 0.2
+    done
+    tmux -L "$sock" kill-window -t "$win" 2>/dev/null || true
+}
+
+probe_session_order() {
+    local failed=() pick listing first name seen=1 tmx
+    local listing_one second picked pfile last first_one pfile_a pfile_b wrapped
+
+    if [[ "$server_ok" -ne 1 ]]; then
+        log_fail "tmux did not start on $conf"
+        echo "current-first cursor-previous cycle preview-landing preview-fits"
+        return 0
+    fi
+
+    # TMUX names the isolated server, so the script's bare tmux calls never reach the default server.
+    pick="$here/../../.tmux/scripts/session-pick.sh"
+    for name in one two three; do
+        tmux -L "$sock" new-session -d -s "$name"
+    done
+    tmx="$(tmux -L "$sock" display -p '#{socket_path},#{pid},0')"
+
+    # current-first: the pick script lists the sessions with the current one first.
+    listing="$(TMUX="$tmx" timeout 10 "$pick" --list two </dev/null 2>/dev/null || true)"
+    first="${listing%%$'\n'*}"
+    for name in one two three; do
+        grep -qx "$name" <<<"$listing" || seen=0
+    done
+    [[ "$seen" -eq 1 && "$first" == "two" ]] || failed+=(current-first)
+
+    # cursor-previous: Enter on an empty query in the real picker picks the second row, the previous session.
+    listing_one="$(TMUX="$tmx" timeout 10 "$pick" --list one </dev/null 2>/dev/null || true)"
+    second="$(sed -n 2p <<<"$listing_one")"
+    pfile="$tmp/picked"
+    : >"$pfile"
+    run_picker "$pfile" Enter
+    picked="$(<"$pfile")"
+    [[ -n "$second" && "$picked" == "$second" ]] || failed+=(cursor-previous)
+
+    # cycle: C-p past the top wraps to the last row, C-n past the bottom wraps to the first.
+    last="${listing_one##*$'\n'}"
+    first_one="${listing_one%%$'\n'*}"
+    pfile_a="$tmp/picked-a"
+    pfile_b="$tmp/picked-b"
+    run_picker "$pfile_a" C-p C-p Enter
+    run_picker "$pfile_b" C-p C-p C-n Enter
+    wrapped="$(<"$pfile_a"),$(<"$pfile_b")"
+    [[ -n "$last" && "$(<"$pfile_a")" == "$last" && "$(<"$pfile_b")" == "$first_one" ]] || failed+=(cycle)
+
+    # preview fixture: session four, window 1 prints OTHERWIN, window 2 (active) has OTHERPANE and the landing pane.
+    local lines='printf "L%s\n" 1 2 3 4 5 6 7 8; echo LANDING; sleep 600'
+    tmux -L "$sock" new-session -d -s four -x 120 -y 40 "bash -c 'echo OTHERWIN; sleep 600'"
+    tmux -L "$sock" new-window -t four: "bash -c 'echo OTHERPANE; sleep 600'"
+    tmux -L "$sock" split-window -t four: "bash -c '$lines'"
+    for _ in $(seq 25); do
+        tmux -L "$sock" capture-pane -p -t four: 2>/dev/null | grep -q LANDING && break
+        sleep 0.2
+    done
+    local plain='s/\x1b\[[0-9;]*m//g' prev_a prev_b nlines
+    prev_a="$(unset FZF_PREVIEW_LINES; TMUX="$tmx" timeout 10 "$pick" --preview four </dev/null 2>/dev/null | sed "$plain" || true)"
+    prev_b="$(FZF_PREVIEW_LINES=5 TMUX="$tmx" timeout 10 "$pick" --preview four </dev/null 2>/dev/null | sed "$plain" || true)"
+
+    # preview-landing: only the pane the session lands on, no other pane or window, no header.
+    if [[ "$prev_a" != *LANDING* || "$prev_a" == *OTHERPANE* || "$prev_a" == *OTHERWIN* ]] ||
+        grep -Eq '^[* ] +[0-9]+ |pane [0-9]+' <<<"$prev_a"; then
+        failed+=(preview-landing)
+    fi
+
+    # preview-fits: FZF_PREVIEW_LINES=5 gives exactly five lines, L5 first, LANDING last.
+    nlines="$(grep -c '' <<<"$prev_b" || true)"
+    [[ -z "$prev_b" ]] && nlines=0
+    if [[ "$nlines" -ne 5 || "$(sed -n 1p <<<"$prev_b")" != *L5* || "$(sed -n '$p' <<<"$prev_b")" != *LANDING* ]]; then
+        failed+=(preview-fits)
+    fi
+    echo "preview: $nlines" >&2
+
+    echo "listing: ${listing//$'\n'/,}" >&2
+    echo "picked: $picked" >&2
+    echo "wrapped: $wrapped" >&2
+    echo "${failed[*]}"
+}
+
+probe_terminal() {
+    local failed=() features entry feat ext titles tstring term
+    local all_found=0 terms_ok=1
+
+    if [[ "$server_ok" -ne 1 ]]; then
+        log_fail "tmux did not start on $conf"
+        echo "features extended-keys titles"
+        return 0
+    fi
+
+    # features: an entry for alacritty (what the native Alacritty reports) and one for xterm-256color
+    # (a Windows terminal into WSL), each naming usstyle, hyperlinks, sync and extkeys, in any order.
+    features="$(tmux -L "$sock" show -sv terminal-features)"
+    for term in alacritty xterm-256color; do
+        all_found=0
+        while IFS= read -r entry; do
+            [[ "$entry" == "$term":* ]] || continue
+            all_found=1
+            for feat in usstyle hyperlinks sync extkeys; do
+                [[ ":$entry:" == *":$feat:"* ]] || all_found=0
+            done
+            [[ "$all_found" -eq 1 ]] && break
+        done <<<"$features"
+        [[ "$all_found" -eq 1 ]] || terms_ok=0
+    done
+    [[ "$terms_ok" -eq 1 ]] || failed+=(features)
+
+    ext="$(tmux -L "$sock" show -sv extended-keys)"
+    [[ "$ext" == "on" ]] || failed+=(extended-keys)
+
+    titles="$(tmux -L "$sock" show -gv set-titles)"
+    tstring="$(tmux -L "$sock" show -gv set-titles-string)"
+    [[ "$titles" == "on" && "$tstring" == *'#S'* ]] || failed+=(titles)
+
+    echo "extended-keys: ${ext:-unset}; set-titles: ${titles:-unset}; set-titles-string: ${tstring:-unset}" >&2
+    echo "${failed[*]}"
+}
+
+if ! command -v tmux >/dev/null; then
+    log_fail "tmux is not installed"
+    exit 1
+fi
+if [[ ! -r "$conf" ]]; then
+    log_fail "no readable tmux config at $conf"
+    exit 1
+fi
+
+for name in "${probes[@]}"; do
+    in_list "$name" "${STUBS[@]}" || { start_server || true; break; }
+done
+
+rc=0
+for name in "${probes[@]}"; do
+    if in_list "$name" "${STUBS[@]}"; then
+        echo "[WARN] not implemented yet: $name"
+        continue
+    fi
+    bad="$("probe_${name//-/_}")"
+    if [[ -z "$bad" ]]; then
+        echo "PASS $name"
+    else
+        echo "FAIL $name: $bad"
+        rc=1
+    fi
+done
+exit "$rc"

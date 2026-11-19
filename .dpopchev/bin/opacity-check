@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Check that sway starts persway and that it dims unfocused tiled windows to 0.9 in a headless sway; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+config="${1:-$HOME/.config/sway/config}"
+bin="$HOME/.local/bin/persway"
+tmp="$(mktemp -d)"
+sock=""
+pid=""
+pids=()
+
+cleanup() {
+    # Only the processes started here are ended, by pid; the live session is never addressed.
+    local p
+    for p in "${pids[@]}"; do
+        kill "$p" 2>/dev/null || true
+    done
+    if [[ -n "$sock" && -S "$sock" ]]; then
+        swaymsg -s "$sock" exit >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$pid" ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    for p in "${pids[@]}"; do
+        wait "$p" 2>/dev/null || true
+    done
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+for cmd in sway swaymsg jq foot grim od awk timeout; do
+    command -v "$cmd" >/dev/null || fail "setup: $cmd is not installed"
+done
+[[ -r "$config" ]] || fail "setup: no readable sway config at $config"
+
+# (1) The config must exec persway.
+line="$(command grep -E '^[[:space:]]*exec(_always)?[[:space:]].*persway' "$config" | head -1 || true)"
+[[ -n "$line" ]] || fail "config: no exec line running persway in $config"
+[[ -x "$bin" ]] || fail "setup: $bin is missing, run: dots setup-sway"
+
+# The command of the line, with ~ and $HOME expanded and no sway flags.
+cmd="${line#"${line%%[![:space:]]*}"}"
+cmd="${cmd#exec_always }"
+cmd="${cmd#exec }"
+cmd="${cmd#--no-startup-id }"
+cmd="${cmd//\~/$HOME}"
+
+# (2) Nested headless sway, no config at all: nothing of the session starts.
+echo "# opacity-check" >"$tmp/sway.conf"
+mkdir -p "$tmp/run"
+chmod 700 "$tmp/run"
+
+env -u WAYLAND_DISPLAY -u SWAYSOCK -u DISPLAY -u I3SOCK XDG_RUNTIME_DIR="$tmp/run" \
+    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    sway -c "$tmp/sway.conf" >"$tmp/sway.log" 2>&1 &
+pid=$!
+sock="$tmp/run/sway-ipc.$(id -u).$pid.sock"
+
+wait_for() {
+    local i
+    for i in $(seq 50); do
+        if eval "$1"; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+wait_for '[[ -S "$sock" ]]' || fail "setup: the headless sway did not start: $(tail -1 "$tmp/sway.log")"
+display="$(find "$tmp/run" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' -printf '%f\n' | head -1)"
+[[ -n "$display" ]] || fail "setup: the headless sway named no Wayland display"
+
+# persway sees the nested socket and the scratch runtime dir only; the exec keeps the pid that of persway itself.
+(
+    env -u DISPLAY -u I3SOCK SWAYSOCK="$sock" WAYLAND_DISPLAY="$display" XDG_RUNTIME_DIR="$tmp/run" \
+        bash -c "exec $cmd" >"$tmp/persway.log" 2>&1
+) &
+pids+=($!)
+sleep 1
+kill -0 "${pids[0]}" 2>/dev/null || fail "setup: persway exited: $(tail -1 "$tmp/persway.log")"
+
+msg() { timeout 5 swaymsg -s "$sock" "$@"; }
+
+# Windows (con ids) of the nested sway, in tree order.
+cons() {
+    msg -t get_tree | jq -r '[.. | objects | select(.app_id? == "foot") | .id] | .[]'
+}
+count() { cons | wc -l; }
+# Opacity of a con as seen on screen: sway's get_tree carries no opacity, so one pixel near the
+# window's bottom-right corner is read from a screenshot. The client paints white over the black
+# backdrop, so red / 255 is the opacity. Empty when the con or the screenshot is missing.
+opacity() {
+    local xy r
+    xy="$(msg -t get_tree | jq -r --argjson id "$1" \
+        '[.. | objects | select(.id? == $id)][0].rect | select(. != null) | "\(.x + .width - 6),\(.y + .height - 6)"')"
+    [[ -n "$xy" ]] || return 0
+    r="$(env -u DISPLAY WAYLAND_DISPLAY="$display" XDG_RUNTIME_DIR="$tmp/run" \
+        timeout 5 grim -g "$xy 1x1" -t ppm - 2>/dev/null | tail -c3 | od -An -tu1 | awk '{print $1}')"
+    [[ -n "$r" ]] || return 0
+    awk -v r="$r" 'BEGIN { printf "%.2f", r / 255 }'
+}
+
+open_window() {
+    local want=$(($(count) + 1))
+    env -u DISPLAY WAYLAND_DISPLAY="$display" XDG_RUNTIME_DIR="$tmp/run" \
+        foot -o colors.background=ffffff -o colors.alpha=1 -e sleep 120 >>"$tmp/foot.log" 2>&1 &
+    pids+=($!)
+    wait_for '[[ "$(count)" -ge '"$want"' ]]' || fail "windows: window $want did not appear: $(tail -1 "$tmp/foot.log")"
+    sleep 0.5
+}
+
+open_window
+open_window
+open_window
+mapfile -t ids < <(cons)
+a="${ids[0]}"
+b="${ids[1]}"
+c="${ids[2]}"
+
+# The third window floats; it is focused as the newest.
+msg "[con_id=$c] floating enable, move position 0 0" >/dev/null || fail "float: could not float window $c"
+
+# want_ops <focused-tiled> <unfocused-tiled>: wait for 1 / 0.9 / floating 1.
+want_ops() {
+    local f="$1" u="$2"
+    focus_to "$f"
+    wait_for '[[ "$(opacity '"$f"')" == 1.00 && "$(opacity '"$u"')" == 0.90 && "$(opacity '"$c"')" == 1.00 ]]' || true
+    local of ou oc
+    of="$(opacity "$f")"
+    ou="$(opacity "$u")"
+    oc="$(opacity "$c")"
+    detail="focused tiled $of, unfocused tiled $ou, floating $oc"
+    [[ "$of" == 1.00 ]] || fail "opacity: focused tiled window $f has '$of', want 1: $(tail -1 "$tmp/persway.log")"
+    [[ "$ou" == 0.90 ]] || fail "opacity: unfocused tiled window $u has '$ou', want 0.9: $(tail -1 "$tmp/persway.log")"
+    [[ "$oc" == 1.00 ]] || fail "opacity: floating window $c has '$oc', want 1"
+}
+focus_to() {
+    msg "[con_id=$1] focus" >/dev/null || fail "focus: could not focus window $1"
+    sleep 0.5
+}
+
+detail=""
+want_ops "$a" "$b"
+first="$detail"
+want_ops "$b" "$a"
+echo "opacity: $first; after a focus change: $detail"
+echo "PASS"

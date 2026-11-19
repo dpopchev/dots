@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Check that each SELECTOR=COLOR pair holds in the waybar style: prints the color found per selector, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+style="${STYLE_FILE:-$HOME/.config/waybar/style.css}"
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+(( $# > 0 )) || fail "usage: $(basename "$0") SELECTOR=COLOR..."
+[[ -r "$style" ]] || fail "no readable waybar style at $style"
+
+# The last rule block whose selector list holds the selector exactly wins, as in CSS.
+python3 -I -c '
+import re, sys
+
+text = re.sub(r"/\*.*?\*/", "", open(sys.argv[1], encoding="utf-8").read(), flags=re.S)
+blocks = re.findall(r"([^{}]+)\{([^}]*)\}", text)
+ok = True
+for pair in sys.argv[2:]:
+    selector, _, want = pair.partition("=")
+    found = "none"
+    for selectors, body in blocks:
+        if selector.strip() in [s.strip() for s in selectors.split(",")]:
+            colors = re.findall(r"(?:^|;)\s*color\s*:\s*([^;]+)", body)
+            if colors:
+                found = colors[-1].strip()
+    print(selector + " " + found)
+    ok = ok and found.lower() == want.strip().lower()
+print("PASS" if ok else "FAIL")
+sys.exit(0 if ok else 1)
+' "$style" "$@"

@@ -1,0 +1,4 @@
+# Written by displays.sh save; kanshi applies it when exactly these screens are connected.
+profile edp-1 {
+    output "eDP-1" enable mode 1920x1080@60.049Hz position 0,0 scale 1.0 transform normal
+}

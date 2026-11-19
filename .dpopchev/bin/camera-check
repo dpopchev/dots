@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Check that camera-toggle.sh writes 0 and 1 to the camera authorized file on a fake sysfs and that group/home lists custom/camera; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/camera-toggle.sh}"
+config="${2:-$HOME/.config/waybar/config.jsonc}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -x "$script" ]] || fail "no executable camera script at $script"
+
+# A fake sysfs: the camera (04f2:b6d9) and an unrelated device, both authorized.
+root="$tmp/usb"
+cam="$root/1-8"
+other="$root/1-9"
+mkdir -p "$cam" "$other"
+echo 04f2 >"$cam/idVendor"
+echo b6d9 >"$cam/idProduct"
+echo 1 >"$cam/authorized"
+echo 8087 >"$other/idVendor"
+echo 0026 >"$other/idProduct"
+echo 1 >"$other/authorized"
+
+# No pkexec runs and no real device is touched: the root is the fake tree and the elevator is env.
+export CAMERA_USB_ROOT="$root"
+export CAMERA_ELEVATE=env
+
+status_class() {
+    "$script" status | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["class"])'
+}
+
+class="$(status_class 2>&1)" || fail "status is not waybar JSON: $class"
+[[ "$class" == "on" ]] || fail "status class is $class, want on before any toggle"
+
+"$script" toggle >"$tmp/toggle1.log" 2>&1 || fail "first toggle failed: $(tail -1 "$tmp/toggle1.log")"
+[[ "$(cat "$cam/authorized")" == "0" ]] || fail "camera authorized is $(cat "$cam/authorized") after the first toggle, want 0"
+[[ "$(cat "$other/authorized")" == "1" ]] || fail "the unrelated device authorized changed to $(cat "$other/authorized")"
+class="$(status_class 2>&1)" || fail "status after the first toggle is not waybar JSON: $class"
+[[ "$class" == "off" ]] || fail "status class is $class after the first toggle, want off"
+
+"$script" toggle >"$tmp/toggle2.log" 2>&1 || fail "second toggle failed: $(tail -1 "$tmp/toggle2.log")"
+[[ "$(cat "$cam/authorized")" == "1" ]] || fail "camera authorized is $(cat "$cam/authorized") after the second toggle, want 1"
+class="$(status_class 2>&1)" || fail "status after the second toggle is not waybar JSON: $class"
+[[ "$class" == "on" ]] || fail "status class is $class after the second toggle, want on"
+
+# The drawer lists the button; full-line // comments are dropped, the rest is plain JSON.
+[[ -r "$config" ]] || fail "no readable waybar config at $config"
+drawer="$(
+    python3 -I -c '
+import json, re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(l for l in text.splitlines() if not re.match(r"\s*//", l))
+cfg = json.loads(text)
+if isinstance(cfg, list):
+    cfg = cfg[0]
+mods = (cfg.get("group/home") or {}).get("modules") or []
+print("OK" if "custom/camera" in mods else "PROBLEM group/home modules " + repr(mods) + " lack custom/camera")
+' "$config" 2>&1
+)" || fail "cannot parse $config: $drawer"
+[[ "$drawer" == "OK" ]] || fail "${drawer#PROBLEM }"
+
+echo "toggle wrote 0 then 1 to the camera only, group/home holds custom/camera"
+echo "PASS"

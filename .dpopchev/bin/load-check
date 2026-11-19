@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Check that load.sh colors each load average on its own against the CPU count and that the waybar config wires custom/load; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/load.sh}"
+config="${2:-$HOME/.config/waybar/config.jsonc}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -x "$script" ]] || fail "no executable load script at $script"
+[[ -r "$config" ]] || fail "no readable waybar config at $config"
+
+export LOAD_FILE="$tmp/loadavg"
+export LOAD_NPROC=8
+
+# case: "<loadavg line>|<want: three of -, y, o, r, one per number>"
+cases=(
+    "9.00 2.00 1.00 1/100 1234|y--"
+    "2.00 9.00 1.00 1/100 1234|-o-"
+    "1.00 2.00 9.00 1/100 1234|--r"
+    "8.00 8.00 8.00 1/100 1234|yor"
+    "7.99 7.99 7.99 1/100 1234|---"
+)
+
+for entry in "${cases[@]}"; do
+    line="${entry%%|*}"
+    want="${entry##*|}"
+    echo "$line" >"$LOAD_FILE"
+    out="$(timeout 5 "$script" 2>"$tmp/err" | head -n 1)" || true
+    [[ -n "$out" ]] || fail "load script printed nothing for '$line': $(tail -1 "$tmp/err")"
+    got="$(
+        printf '%s' "$out" | python3 -I -c '
+import json, re, sys
+
+text = json.loads(sys.stdin.read()).get("text", "")
+colors = {"ffd866": "y", "fc9867": "o", "ff6188": "r"}
+found = []
+for m in re.finditer(r"<span([^>]*)>(.*?)</span>|\d+\.\d+", text):
+    if m.group(0).startswith("<span"):
+        if not re.search(r"\d+\.\d+", m.group(2)):
+            continue
+        hit = [v for k, v in colors.items() if k in m.group(1).lower()]
+        found.append(hit[0] if hit else "-")
+    else:
+        found.append("-")
+print("".join(found[:3]) if len(found) >= 3 else "PROBLEM fewer than three numbers in " + repr(text))
+'
+    )" || fail "load output is not JSON for '$line': $out"
+    [[ "$got" == "$want" ]] || fail "loadavg '${line%% [0-9]/*}' colored '$got', want '$want' (out: $out)"
+done
+
+# Full-line // comments are dropped, the rest is plain JSON; prints one problem line or nothing.
+problem="$(
+    python3 -I -c '
+import json, re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(l for l in text.splitlines() if not re.match(r"\s*//", l))
+cfg = json.loads(text)
+if isinstance(cfg, list):
+    cfg = cfg[0]
+sysmods = (cfg.get("group/system") or {}).get("modules") or []
+if not sysmods or sysmods[0] != "custom/load":
+    print("PROBLEM group/system does not list custom/load first: " + repr(sysmods))
+elif "load" in sysmods:
+    print("PROBLEM group/system still lists the bare load module")
+else:
+    mod = cfg.get("custom/load")
+    if not isinstance(mod, dict):
+        print("PROBLEM custom/load is not defined")
+    elif "load.sh" not in str(mod.get("exec", "")):
+        print("PROBLEM custom/load does not exec load.sh")
+    elif mod.get("return-type") != "json":
+        print("PROBLEM custom/load return-type is not json")
+' "$config"
+)" || fail "waybar config at $config is not readable JSON"
+[[ -z "$problem" ]] || fail "${problem#PROBLEM }"
+
+echo "five load cases colored as wanted, custom/load heads group/system"
+echo "PASS"

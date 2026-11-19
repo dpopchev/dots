@@ -1,0 +1,13 @@
+# ~/.config/udiskie/config.yml -- tracked in the dots repository.
+# Mount sticks on plug, no tray icon (waybar's custom/mounts is the indicator);
+# the mounted notification's Browse button opens Thunar. scripts/mounts.sh says
+# when a stick is unmounted or safe to remove, so udiskie does not.
+program_options:
+  automount: true
+  tray: false
+  notify: true
+  file_manager: thunar
+notifications:
+  timeout: 5
+  device_unmounted: false
+  device_removed: false

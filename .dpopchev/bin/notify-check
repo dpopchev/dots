@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Check that the waybar notification exec leaves no swaync-client behind when its sh dies alone; prints the count left, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+config="${1:-$HOME/.config/waybar/config.jsonc}"
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -r "$config" ]] || fail "no readable waybar config at $config"
+
+# Full-line // comments are dropped, the rest is plain JSON; prints the exec or nothing.
+exec_line="$(
+    python3 -I -c '
+import json, re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(l for l in text.splitlines() if not re.match(r"\s*//", l))
+cfg = json.loads(text)
+if isinstance(cfg, list):
+    cfg = cfg[0]
+print((cfg.get("custom/notification") or {}).get("exec", ""))
+' "$config"
+)" || fail "waybar config at $config is not readable JSON"
+[[ -n "$exec_line" ]] || fail "custom/notification has no exec"
+
+clients() {
+    pgrep -xu "$USER" swaync-client | sort || true
+}
+
+before="$(clients)"
+started=""
+cleanup() {
+    local pid
+    for pid in $started; do
+        kill "$pid" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT
+
+# waybar runs the exec through sh in a group of its own; here only that sh dies.
+setsid sh -c "$exec_line" >/dev/null 2>&1 &
+sh_pid=$!
+sleep 1
+started="$(comm -13 <(echo "$before") <(clients))"
+[[ -n "$started" ]] || fail "the exec started no swaync-client: $exec_line"
+kill -TERM "$sh_pid"
+sleep 1
+
+left="$(comm -13 <(echo "$before") <(clients) | grep -c . || true)"
+echo "$left swaync-client left after its sh died"
+(( left == 0 )) || fail "the exec's swaync-client outlives its sh"
+echo "PASS"

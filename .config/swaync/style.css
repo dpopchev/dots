@@ -1,0 +1,34 @@
+/* ~/.config/swaync/style.css -- tracked in the dots repository.
+ * swaync's own style with Monokai Pro from waybar (style.css) and rofi: the
+ * bar's background and text, the tooltip's gray border, square corners, the
+ * bar font; a critical notification has a pink edge, and the switches turn
+ * green as the focused workspace.
+ */
+@import url("file:///etc/xdg/swaync/style.css");
+
+:root {
+  --cc-bg: #2d2a2e;
+  --noti-border-color: #727072;
+  --noti-bg: 45, 42, 46;
+  --noti-bg-alpha: 0.97;
+  --noti-bg-darker: #221f22;
+  --noti-bg-hover: #403e41;
+  --noti-bg-focus: #403e41;
+  --noti-close-bg: #403e41;
+  --noti-close-bg-hover: #5b595c;
+  --text-color: #fcfcfa;
+  --text-color-disabled: #939293;
+  --bg-selected: #a9dc76;
+  --border-radius: 0;
+  --font-size-body: 13px;
+  --font-size-summary: 14px;
+}
+
+* {
+  font-family: "Hack Nerd Font Propo", monospace;
+}
+
+.notification-row .notification-background .notification.critical,
+.notification-group.critical {
+  border-left: 3px solid #ff6188;
+}

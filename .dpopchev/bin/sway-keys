@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# Replay the sway key habits on the real binds in a headless sway; prints PASS or FAIL per check, exit 1 on a FAIL.
+set -Eeuo pipefail
+
+here="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+config="$HOME/.config/sway/config"
+tmp="$(mktemp -d)"
+sock=""
+pid=""
+tmux_started=""
+failed=0
+
+cleanup() {
+    # Order matters: a foot that loses its compositor while its client runs can deadlock, so the tmux server
+    # goes first, then every foot of the nested sway (TERM, then KILL), and only then the sway itself.
+    local feet="" p i
+    if [[ -n "$sock" && -S "$sock" ]]; then
+        feet="$(swaymsg -s "$sock" -t get_tree 2>/dev/null |
+            jq -r '.. | objects | select(.type == "con" and .pid != null) | .pid' 2>/dev/null || true)"
+    fi
+    # Only the isolated tmux server started here; the default server holds the live sessions.
+    if [[ -n "$tmux_started" ]]; then
+        tmux -L sway-keys kill-server 2>/dev/null || true
+    fi
+    # The pids are the nested sway's own windows, never the live session's.
+    for p in $feet; do kill -TERM "$p" 2>/dev/null || true; done
+    for i in $(seq 10); do
+        sleep 0.2
+        for p in $feet; do
+            if kill -0 "$p" 2>/dev/null; then continue 2; fi
+        done
+        break
+    done
+    for p in $feet; do kill -KILL "$p" 2>/dev/null || true; done
+    # Only the headless sway started here is ended; the live one is never addressed.
+    if [[ -n "$sock" && -S "$sock" ]]; then
+        swaymsg -s "$sock" exit >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$pid" ]]; then
+        wait "$pid" 2>/dev/null || true
+    fi
+    # Only the isolated tmux server started here; the default server holds the live sessions.
+    if [[ -n "$tmux_started" ]]; then
+        tmux -L sway-keys kill-server 2>/dev/null || true
+    fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+die() {
+    echo "FAIL $*" >&2
+    exit 1
+}
+
+for cmd in sway swaymsg foot jq tmux; do
+    command -v "$cmd" >/dev/null || die "setup: $cmd is not installed"
+done
+[[ -r "$config" ]] || die "setup: no sway config at $config"
+
+# The real binds, modes and input block; no exec, include or wallpaper, so nothing of the session starts.
+grep -v -E '^\s*(exec|exec_always|include)\b|^output \* bg' "$config" >"$tmp/sway.conf"
+
+env -u WAYLAND_DISPLAY -u SWAYSOCK -u DISPLAY -u I3SOCK \
+    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    sway -c "$tmp/sway.conf" >"$tmp/sway.log" 2>&1 &
+pid=$!
+sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sway-ipc.$(id -u).$pid.sock"
+
+wait_for() {
+    local i
+    for i in $(seq 50); do
+        if eval "$1"; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+wait_for '[[ -S "$sock" ]]' || die "setup: the headless sway did not start: $(tail -1 "$tmp/sway.log")"
+
+n() { swaymsg -s "$sock" "$@"; }
+n "exec printenv WAYLAND_DISPLAY >$tmp/display" >/dev/null
+wait_for '[[ -s "$tmp/display" ]]' || die "setup: the headless sway named no Wayland display"
+display="$(<"$tmp/display")"
+
+vk() { WAYLAND_DISPLAY="$display" "$here/virtual-keyboard" "$@"; }
+windows() { n -t get_tree | jq '[.. | objects | select(.type == "con" and .pid != null)] | length'; }
+focused() { n -t get_tree | jq '.. | objects | select(.focused == true) | .id'; }
+
+report() {
+    if [[ "$1" == pass ]]; then
+        echo "PASS $2"
+    else
+        echo "FAIL $2"
+        failed=1
+    fi
+}
+
+# Two foot windows side by side on workspace 1, the left and the right one by x.
+n "workspace 1; exec foot; exec foot" >/dev/null
+wait_for '[[ "$(windows)" == 2 ]]' || die "setup: two foot windows did not open"
+read -r left right < <(n -t get_tree | jq -r '[.. | objects | select(.type == "con" and .pid != null)] | sort_by(.rect.x) | map(.id) | @tsv')
+
+check_ac1() {
+    n "[con_id=$right] focus" >/dev/null
+    vk g1 +META tH -META
+    [[ "$(focused)" == "$left" ]] && report pass "AC1 Win+h under bg moves focus left" ||
+        report fail "AC1 Win+h under bg moves focus left"
+}
+
+width() { n -t get_tree | jq ".. | objects | select(.id == $1) | .rect.width"; }
+mode() { n -t get_binding_state | jq -r .name; }
+workspace() { n -t get_workspaces | jq '.[] | select(.focused) | .num'; }
+
+check_ac3() {
+    local before after moved
+    n "[con_id=$left] focus" >/dev/null
+    before="$(width "$left")"
+    vk +META tR -META tH tESC
+    after="$(width "$left")"
+    moved=$((before - after))
+    ((moved >= 45 && moved <= 55)) && report pass "AC3 one resize press moves the border about 50px ($moved)" ||
+        report fail "AC3 one resize press moves the border about 50px ($moved)"
+}
+
+check_ac4() {
+    n "workspace 1" >/dev/null
+    n "workspace 2" >/dev/null
+    vk +META tTAB -META
+    [[ "$(workspace)" == 1 ]] && report pass "AC4 Win+Tab returns to the previous workspace" ||
+        report fail "AC4 Win+Tab returns to the previous workspace"
+}
+
+check_ac6() {
+    local menu leave left_ok=1
+    for menu in M R; do
+        for leave in Q ENTER; do
+            vk +META "t$menu" -META
+            [[ "$(mode)" != default ]] || left_ok=0
+            vk "t$leave"
+            [[ "$(mode)" == default ]] || left_ok=0
+        done
+    done
+    ((left_ok)) && report pass "AC6 q and Return leave the move menu and resize mode" ||
+        report fail "AC6 q and Return leave the move menu and resize mode"
+}
+
+check_ac8() {
+    # A scratch HOME keeps tpm, resurrect and continuum from loading in the isolated server.
+    local t=(env -u TMUX HOME="$tmp/home" tmux -L sway-keys) win_a win_b style_a style_b
+    mkdir -p "$tmp/home"
+    "${t[@]}" -f "$HOME/.tmux.conf" new-session -d -s a 2>/dev/null
+    tmux_started=1
+    "${t[@]}" new-session -d -s b
+    n "workspace 3; exec foot ${t[*]} attach -t a" >/dev/null
+    n "exec foot ${t[*]} attach -t b" >/dev/null
+    wait_for '[[ "$("${t[@]}" list-clients | wc -l)" == 2 ]]' || die "AC8 setup: two tmux clients did not attach"
+    win_a="$(window_of a)"
+    win_b="$(window_of b)"
+    # Focus events need a keyboard on the seat, so one is held while focus moves.
+    vk s4 &
+    local held=$!
+    sleep 1
+    n "[con_id=$win_a] focus" >/dev/null
+    sleep 0.7
+    n "[con_id=$win_b] focus" >/dev/null
+    sleep 0.7
+    style_a="$("${t[@]}" show -wv -t a: pane-active-border-style)"
+    style_b="$("${t[@]}" show -wv -t b: pane-active-border-style)"
+    wait "$held"
+    [[ "$style_a" == "fg=#5b595c" && "$style_b" == "fg=#a9dc76,bold" ]] &&
+        report pass "AC8 only the focused terminal shows a green active pane" ||
+        report fail "AC8 only the focused terminal shows a green active pane ($style_a / $style_b)"
+}
+
+# The sway window whose foot runs the tmux client attached to session $1.
+window_of() {
+    local client foot
+    client="$(env -u TMUX HOME="$tmp/home" tmux -L sway-keys list-clients -t "$1" -F '#{client_pid}')"
+    foot="$(ps -o ppid= -p "$client" | tr -d ' ')"
+    n -t get_tree | jq ".. | objects | select(.pid == $foot) | .id"
+}
+
+check_ac1
+check_ac3
+check_ac4
+check_ac6
+check_ac8
+exit "$failed"

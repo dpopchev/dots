@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Check that the waybar config hides five modules behind the group/home drawer and the style sets font-size 14px; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+config="${1:-$HOME/.config/waybar/config.jsonc}"
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -r "$config" ]] || fail "no readable waybar config at $config"
+
+# Full-line // comments are dropped, the rest is plain JSON; prints the drawer modules or one problem line.
+result="$(
+    python3 -I -c '
+import json, re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(l for l in text.splitlines() if not re.match(r"\s*//", l))
+cfg = json.loads(text)
+if isinstance(cfg, list):
+    cfg = cfg[0]
+
+hidden = ["pulseaudio", "pulseaudio#mic", "sway/language", "custom/lid", "custom/power"]
+right = cfg.get("modules-right", [])
+if right[-2:] != ["group/home", "clock"]:
+    print("PROBLEM modules-right does not end with group/home, clock")
+    sys.exit(0)
+for name in hidden:
+    if name in right:
+        print("PROBLEM " + name + " is still in modules-right")
+        sys.exit(0)
+home = cfg.get("group/home")
+if not isinstance(home, dict) or "drawer" not in home:
+    print("PROBLEM group/home has no drawer block")
+    sys.exit(0)
+want = ["custom/home"] + hidden
+mods = home.get("modules") or []
+extra = ["battery#home", "custom/camera"]
+if [m for m in mods if m not in extra] != want or any(mods.count(e) != 1 for e in extra):
+    print("PROBLEM group/home modules are " + repr(mods) + ", want " + repr(want) + " plus battery#home and custom/camera")
+    sys.exit(0)
+fmt = cfg.get("custom/home", {}).get("format")
+if not fmt:
+    print("PROBLEM custom/home is not defined with a non-empty format")
+    sys.exit(0)
+for name in ["pulseaudio#mic-alert", "custom/lid#alert"]:
+    if name not in right:
+        print("PROBLEM " + name + " is not in modules-right")
+        sys.exit(0)
+mic = cfg.get("pulseaudio#mic-alert", {})
+if mic.get("format-source-muted") != "":
+    print("PROBLEM pulseaudio#mic-alert format-source-muted is not the empty string")
+    sys.exit(0)
+if not mic.get("format-source"):
+    print("PROBLEM pulseaudio#mic-alert has no non-empty format-source")
+    sys.exit(0)
+lid = cfg.get("custom/lid#alert", {})
+if "lid-toggle.sh alert" not in str(lid.get("exec", "")):
+    print("PROBLEM custom/lid#alert does not exec lid-toggle.sh alert")
+    sys.exit(0)
+if lid.get("signal") != 9:
+    print("PROBLEM custom/lid#alert does not use signal 9")
+    sys.exit(0)
+if "battery" not in right:
+    print("PROBLEM battery is not in modules-right")
+    sys.exit(0)
+bat = cfg.get("battery", {})
+for key in ["format-plugged", "format-full"]:
+    if bat.get(key) != "":
+        print("PROBLEM battery " + key + " is not the empty string")
+        sys.exit(0)
+for key in ["format-charging", "format-discharging"]:
+    if not bat.get(key):
+        print("PROBLEM battery has no non-empty " + key)
+        sys.exit(0)
+bh = cfg.get("battery#home")
+if not isinstance(bh, dict):
+    print("PROBLEM battery#home is not defined")
+    sys.exit(0)
+if bh.get("bat") != "BAT0":
+    print("PROBLEM battery#home does not use bat BAT0")
+    sys.exit(0)
+for key in ["format", "format-plugged", "format-full"]:
+    if not bh.get(key):
+        print("PROBLEM battery#home has no non-empty " + key)
+        sys.exit(0)
+if "network" in right and "network#wifi" not in right:
+    print("PROBLEM modules-right still holds the bare network module")
+    sys.exit(0)
+if "network#wifi" not in right or "network#ethernet" not in right:
+    print("PROBLEM network#wifi and network#ethernet are not both in modules-right")
+    sys.exit(0)
+if right.index("network#ethernet") != right.index("network#wifi") + 1:
+    print("PROBLEM network#wifi is not immediately followed by network#ethernet")
+    sys.exit(0)
+for mod, iface, keys in [
+    ("network#wifi", "wl*", ["format-wifi"]),
+    ("network#ethernet", "en*", ["format-ethernet", "format-linked"]),
+]:
+    net = cfg.get(mod)
+    if not isinstance(net, dict):
+        print("PROBLEM " + mod + " is not defined")
+        sys.exit(0)
+    if net.get("interface") != iface:
+        print("PROBLEM " + mod + " does not use interface " + iface)
+        sys.exit(0)
+    for key in keys:
+        if not net.get(key):
+            print("PROBLEM " + mod + " has no non-empty " + key)
+            sys.exit(0)
+    if net.get("format-disconnected") != "":
+        print("PROBLEM " + mod + " format-disconnected is not the empty string")
+        sys.exit(0)
+if "network" not in right or right.index("network") != right.index("network#ethernet") + 1:
+    print("PROBLEM modules-right does not hold network immediately after network#ethernet")
+    sys.exit(0)
+tail = ["tray", "network#wifi", "network#ethernet", "network", "custom/lid#alert", "battery", "group/home", "clock"]
+if right[-len(tail):] != tail:
+    print("PROBLEM modules-right does not end with " + ", ".join(tail) + ", it ends with " + repr(right[-len(tail):]))
+    sys.exit(0)
+for name in tail[1:5]:
+    if right.count(name) != 1:
+        print("PROBLEM " + name + " appears " + str(right.count(name)) + " times in modules-right, want once")
+        sys.exit(0)
+nomark = cfg.get("network")
+if not isinstance(nomark, dict):
+    print("PROBLEM network is not defined")
+    sys.exit(0)
+for key in ["format", "format-wifi", "format-ethernet", "format-linked"]:
+    if nomark.get(key) != "":
+        print("PROBLEM network " + key + " is not the empty string")
+        sys.exit(0)
+if not nomark.get("format-disconnected"):
+    print("PROBLEM network has no non-empty format-disconnected")
+    sys.exit(0)
+for mod in ["network#wifi", "network#ethernet"]:
+    if not str(cfg[mod].get("format-linked", "")).endswith("no IP"):
+        print("PROBLEM " + mod + " format-linked does not end with no IP")
+        sys.exit(0)
+if not str(nomark.get("format-disconnected", "")).endswith("no net"):
+    print("PROBLEM network format-disconnected does not end with no net")
+    sys.exit(0)
+for mod in ["network#wifi", "network#ethernet"]:
+    block = re.search(r"\"" + re.escape(mod) + r"\"\s*:\s*\{[^}]*\}", text)
+    if block is None or any(ord(c) > 0x7F for c in block.group(0)):
+        print("PROBLEM " + mod + " block is missing or holds a character above U+007F, write glyphs as backslash-u escapes")
+        sys.exit(0)
+print("OK " + ", ".join(want))
+' "$config" 2>&1
+)" || fail "cannot parse $config: $result"
+
+case "$result" in
+PROBLEM\ *) fail "${result#PROBLEM }" ;;
+OK\ *) echo "home drawer holds: ${result#OK }" ;;
+*) fail "cannot parse $config: $result" ;;
+esac
+
+# The bar text is drawn at 14px: the style holds exactly one font-size declaration.
+style="${2:-$HOME/.config/waybar/style.css}"
+[[ -r "$style" ]] || fail "no readable waybar style at $style"
+sizes="$(grep -oE 'font-size[[:space:]]*:[[:space:]]*[^;]*' "$style" || true)"
+count="$(grep -c . <<<"$sizes" || true)"
+[[ "$count" -eq 1 ]] || fail "style holds $count font-size declarations in $style, want exactly one"
+[[ "$(tr -d '[:space:]' <<<"$sizes")" == "font-size:14px" ]] || fail "font-size is not 14px in $style: $sizes"
+echo "font-size is 14px"
+
+# Live probe: with the lid on suspend the alert copy prints waybar JSON whose text is empty.
+state="$(mktemp -d)"
+trap 'rm -rf "$state"' EXIT
+alert="$(LID_STATE_DIR="$state" "$HOME/.config/sway/scripts/lid-toggle.sh" alert 2>&1)" || fail "lid-toggle.sh alert failed: $alert"
+text="$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["text"])' "$alert" 2>&1)" || fail "lid-toggle.sh alert is not waybar JSON: $alert"
+[[ -z "$text" ]] || fail "lid-toggle.sh alert text is not empty on suspend: $text"
+echo "PASS"

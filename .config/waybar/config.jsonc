@@ -1,0 +1,375 @@
+// ~/.config/waybar/config.jsonc -- tracked in the dots repository.
+// Left: where am I (workspaces, sway mode, scratchpad). Center: the window.
+// Right, kept short: media, USB sticks and network shares while one is
+// mounted, the system drawer (load shown; hover for the power profile, cpu,
+// memory and disk), the power profile beside it unless it is balanced,
+// memory, disk and swap alerts past a threshold, unread
+// notifications, tray, then beside the home drawer the link icons (wifi,
+// ethernet, no-network mark), the lid alert and the battery, then the
+// home drawer (a home icon; hover for speaker, mic, keyboard layout, lid and
+// power), and last, right of it, the clock.
+// Icons are Font Awesome code points from Hack Nerd Font, escaped to keep
+// this file ASCII.
+{
+    "layer": "top",
+    "position": "top",
+    "height": 28,
+    "spacing": 4,
+
+    "modules-left": ["sway/workspaces", "sway/mode", "sway/scratchpad"],
+    "modules-center": ["sway/window"],
+    "modules-right": ["mpris", "custom/mounts", "group/system", "custom/power-profile", "memory#alert", "disk#alert", "custom/swap#alert", "pulseaudio#mic-alert", "custom/notification", "tray", "network#wifi", "network#ethernet", "network", "custom/lid#alert", "battery", "group/home", "clock"],
+
+    "sway/workspaces": {
+        "disable-scroll": false
+    },
+    // The mode names list their own keys (WINDOW: ..., SESSION: ...).
+    "sway/mode": {
+        "format": "{}"
+    },
+    // Hidden while empty; click opens the picker ($mod+= does the same).
+    "sway/scratchpad": {
+        "format": "\uf2d2 {count}",
+        "show-empty": false,
+        "tooltip": true,
+        "tooltip-format": "{app}: {title}",
+        "on-click": "~/.config/sway/scripts/scratch-pick.sh"
+    },
+
+    "sway/window": {
+        "max-length": 50
+    },
+
+    // Hidden while nothing plays. Click play / pause, middle previous, right
+    // next (the module defaults).
+    "mpris": {
+        "format": "{status_icon} {dynamic}",
+        "format-paused": "{status_icon} <i>{dynamic}</i>",
+        "status-icons": {
+            "playing": "\uf04b",
+            "paused": "\uf04c",
+            "stopped": "\uf04d"
+        },
+        "dynamic-len": 30,
+        "dynamic-order": ["artist", "title"],
+        "tooltip-format": "{player}: {artist} - {title}"
+    },
+
+    // Click mixer, right click mute, scroll volume.
+    "pulseaudio": {
+        "format": "{icon} {volume}%",
+        "format-muted": "\uf026",
+        "format-icons": {
+            "default": ["\uf026", "\uf027", "\uf028"]
+        },
+        "tooltip-format": "speaker: {desc}, {volume}%",
+        "scroll-step": 5,
+        "on-click": "pavucontrol",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+    // The mic on its own, red while live. Click mute, right click mixer,
+    // scroll its volume. sway mutes it at login.
+    "pulseaudio#mic": {
+        "format": "{format_source}",
+        "format-source": "\uf130 on",
+        "format-source-muted": "\uf131",
+        "tooltip-format": "mic: {source_desc}, {source_volume}%",
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
+        "on-click-right": "pavucontrol --tab=4",
+        "on-scroll-up": "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SOURCE@ 5%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 5%-"
+    },
+
+    // The live mic outside the drawer, empty (hidden) while muted.
+    "pulseaudio#mic-alert": {
+        "format": "{format_source}",
+        "format-source": "\uf130 on",
+        "format-source-muted": "",
+        "tooltip-format": "mic: {source_desc}, {source_volume}%",
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
+        "on-click-right": "pavucontrol --tab=4",
+        "on-scroll-up": "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SOURCE@ 5%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 5%-"
+    },
+
+    // One icon per live link, side by side: each module is empty (hidden)
+    // while its link is down, a link without an address is orange. Hover for
+    // the details, click to edit connections.
+    "network#wifi": {
+        "interface": "wl*",
+        "format": "",
+        "format-wifi": "\uf1eb",
+        "format-linked": "\uf1eb no IP",
+        "format-disconnected": "",
+        "tooltip-format-wifi": "wifi {essid} {signalStrength}%, {ipaddr}/{cidr} via {gwaddr}",
+        "tooltip-format-linked": "{ifname} is up but has no address",
+        "on-click": "nm-connection-editor"
+    },
+    "network#ethernet": {
+        "interface": "en*",
+        "format": "",
+        "format-ethernet": "\uf0e8",
+        "format-linked": "\uf0e8 no IP",
+        "format-disconnected": "",
+        "tooltip-format-ethernet": "ethernet {ifname}, {ipaddr}/{cidr} via {gwaddr}",
+        "tooltip-format-linked": "{ifname} is up but has no address",
+        "on-click": "nm-connection-editor"
+    },
+    // The no-network mark: empty (hidden) while wifi or ethernet is up, a
+    // red warning glyph when no link is. Click to edit connections.
+    "network": {
+        "format": "",
+        "format-wifi": "",
+        "format-ethernet": "",
+        "format-linked": "",
+        "format-disconnected": "\uf071 no net",
+        "tooltip-format-disconnected": "no network connection",
+        "on-click": "nm-connection-editor"
+    },
+
+    // Hidden until a USB stick is plugged in (udiskie mounts it) or a network
+    // share is mounted: the label of each kind, and a stick's I/O rate while
+    // busy (orange: do not pull it). Click opens it in Thunar, unmounts it,
+    // or ejects a stick once its data is written out. No restart-interval:
+    // the script loops by itself, and on a reload waybar 0.15 restarts the
+    // killed script once more and never reaps that child (a zombie a reload).
+    "custom/mounts": {
+        "exec": "~/.config/sway/scripts/mounts.sh status",
+        "return-type": "json",
+        "on-click": "~/.config/sway/scripts/mounts.sh menu"
+    },
+
+    // The load average shows; hover slides out the power profile, cpu,
+    // memory and disk. Each metric click opens its breakdown
+    // (scripts/sysinfo.sh): top commands with process counts, or the largest
+    // folders.
+    "group/system": {
+        "orientation": "inherit",
+        "drawer": {
+            "transition-duration": 300,
+            "transition-left-to-right": false
+        },
+        "modules": ["custom/load", "power-profiles-daemon", "cpu", "memory", "disk"]
+    },
+    // The power profile beside the drawer, empty (hidden) while balanced.
+    // Click cycles it (scripts/power-profile.sh); the signal refreshes it.
+    "custom/power-profile": {
+        "exec": "~/.config/sway/scripts/power-profile.sh status",
+        "return-type": "json",
+        "signal": 11,
+        "interval": 5,
+        "on-click": "~/.config/sway/scripts/power-profile.sh next"
+    },
+    // The home icon shows; hover slides out speaker, mic, keyboard layout,
+    // lid and power.
+    "group/home": {
+        "orientation": "inherit",
+        "drawer": {
+            "transition-duration": 300,
+            "transition-left-to-right": false
+        },
+        "modules": ["custom/home", "pulseaudio", "pulseaudio#mic", "custom/camera", "sway/language", "custom/lid", "battery#home", "custom/power"]
+    },
+    // The Integrated Camera: grey when off or missing. Click flips its USB
+    // authorized file through pkexec (a password each time).
+    "custom/camera": {
+        "exec": "~/.config/sway/scripts/camera-toggle.sh status",
+        "return-type": "json",
+        "signal": 10,
+        "interval": "once",
+        "on-click": "~/.config/sway/scripts/camera-toggle.sh toggle"
+    },
+    "custom/home": {
+        "format": "\uf015",
+        "tooltip-format": "Hover: speaker, mic, keyboard layout, lid, power"
+    },
+    // The tuned-ppd profile; click cycles power-saver, balanced, performance.
+    "power-profiles-daemon": {
+        "format": "{icon}",
+        "tooltip-format": "power profile: {profile}, driver {driver}; click: next",
+        "format-icons": {
+            "default": "\uf24e",
+            "power-saver": "\uf06c",
+            "balanced": "\uf24e",
+            "performance": "\uf135"
+        }
+    },
+    // 1, 5 and 15 minute load; each number turns yellow (1 min), orange (5 min)
+    // or red on red (15 min) once it reaches the CPU count (scripts/load.sh).
+    "custom/load": {
+        "exec": "~/.config/sway/scripts/load.sh",
+        "return-type": "json",
+        "interval": 5,
+        "on-click": "~/.config/sway/scripts/sysinfo.sh cpu"
+    },
+    // The drawer never opens by itself, so these copies sit outside it,
+    // empty (hidden) until their threshold.
+    "memory#alert": {
+        "format": "",
+        "format-warning": "\uf1c0 {percentage}%",
+        "format-critical": "\uf1c0 {percentage}%",
+        "states": { "warning": 80, "critical": 92 },
+        "interval": 5,
+        "tooltip-format": "{used:0.1f} / {total:0.1f} GiB used, swap {swapUsed:0.1f} GiB",
+        "on-click": "~/.config/sway/scripts/sysinfo.sh mem"
+    },
+    "disk#alert": {
+        "path": "/",
+        "unit": "GiB",
+        "format": "",
+        "format-warning": "\uf0a0 {specific_free:0.0f}G",
+        "format-critical": "\uf0a0 {specific_free:0.0f}G",
+        "states": { "warning": 85, "critical": 95 },
+        "interval": 60,
+        "tooltip-format": "{used} used of {total} on {path} ({percentage_used}%)",
+        "on-click": "~/.config/sway/scripts/sysinfo.sh disk"
+    },
+    // Swap on zram fills only when RAM runs short: empty (hidden) until swap
+    // passes 10% or memory pressure stalls, then the use and the largest
+    // process, red past 50% or a full stall (scripts/swap.sh).
+    "custom/swap#alert": {
+        "exec": "~/.config/sway/scripts/swap.sh",
+        "return-type": "json",
+        "interval": 5,
+        "on-click": "~/.config/sway/scripts/sysinfo.sh mem"
+    },
+    "cpu": {
+        "format": "\uf2db {usage}%",
+        "interval": 5,
+        "on-click": "~/.config/sway/scripts/sysinfo.sh cpu"
+    },
+    "memory": {
+        "format": "\uf1c0 {percentage}%",
+        "interval": 5,
+        "tooltip-format": "{used:0.1f} / {total:0.1f} GiB used, swap {swapUsed:0.1f} GiB",
+        "on-click": "~/.config/sway/scripts/sysinfo.sh mem"
+    },
+    "disk": {
+        "path": "/",
+        "unit": "GiB",
+        "format": "\uf0a0 {specific_free:0.0f}G",
+        "interval": 60,
+        "tooltip-format": "{used} used of {total} on {path} ({percentage_used}%)",
+        "on-click": "~/.config/sway/scripts/sysinfo.sh disk"
+    },
+
+    // The keyboard layout of the focused window (en, bg); Alt+Shift cycles,
+    // click picks one (scripts/kblayout.sh).
+    "sway/language": {
+        "format": "\uf11c {shortDescription}",
+        "tooltip-format": "{long}; Alt+Shift cycles, click picks",
+        "on-click": "~/.config/sway/scripts/kblayout.sh menu"
+    },
+
+    // Outside the drawer the battery shows only while charging or
+    // discharging (time left is a rough estimate from the current draw);
+    // plugged in and idle or full its format is empty, so it hides, and
+    // battery#home in the drawer always shows it. Click sets the charge
+    // start / stop thresholds.
+    "battery": {
+        "bat": "BAT0",
+        "states": {
+            "warning": 25,
+            "critical": 10
+        },
+        "format": "",
+        "format-discharging": "{icon} {capacity}% {time}",
+        "format-charging": "\uf0e7 {capacity}% {time}",
+        "format-plugged": "",
+        "format-full": "",
+        "format-time": "{H}h{M:02}",
+        "format-icons": ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"],
+        "tooltip-format": "{timeTo}, {power:0.1f} W; click: charge thresholds",
+        "on-click": "~/.config/sway/scripts/battery-menu.sh"
+    },
+    "battery#home": {
+        "bat": "BAT0",
+        "states": {
+            "warning": 25,
+            "critical": 10
+        },
+        "format": "{icon} {capacity}%",
+        "format-discharging": "{icon} {capacity}% {time}",
+        "format-charging": "\uf0e7 {capacity}% {time}",
+        "format-plugged": "\uf1e6 {capacity}%",
+        "format-full": "\uf1e6 {capacity}%",
+        "format-time": "{H}h{M:02}",
+        "format-icons": ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"],
+        "tooltip-format": "{timeTo}, {power:0.1f} W; click: charge thresholds",
+        "on-click": "~/.config/sway/scripts/battery-menu.sh"
+    },
+
+    // Hover shows the month; click toggles month / year, scroll moves,
+    // right click comes back to today.
+    "clock": {
+        "format": "{:%a %d %b %H:%M}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>",
+        "calendar": {
+            "mode": "month",
+            "mode-mon-col": 3,
+            "weeks-pos": "right",
+            "on-scroll": 1,
+            "format": {
+                "months": "<span color='#ffd866'><b>{}</b></span>",
+                "weeks": "<span color='#78dce8'><b>W{}</b></span>",
+                "weekdays": "<span color='#fc9867'><b>{}</b></span>",
+                "today": "<span color='#ff6188'><b><u>{}</u></b></span>"
+            }
+        },
+        "actions": {
+            "on-click": "mode",
+            "on-click-right": "shift_reset",
+            "on-scroll-up": "shift_up",
+            "on-scroll-down": "shift_down"
+        }
+    },
+    // Hidden while there is nothing to read: a bell and the count, a crossed
+    // bell while do not disturb is on (alone when nothing waits). swaync says
+    // "0" when empty; jq blanks it, so the module hides. Click opens the panel
+    // ($mod+n), right click toggles do not disturb ($mod+Shift+n). setpriv
+    // ends swaync-client with its sh: a waybar that dies kills only the sh,
+    // and the client would wait on D-Bus forever. No restart-interval, as
+    // for custom/mounts: a reload would leave a zombie.
+    "custom/notification": {
+        "exec": "setpriv --pdeathsig TERM swaync-client -swb | jq --unbuffered -c 'if .text == \"0\" then .text = \"\" else . end'",
+        "return-type": "json",
+        "format": "{icon}{text}",
+        "format-icons": {
+            "notification": "\uf0f3 ",
+            "none": "",
+            "dnd-notification": "\uf1f6 ",
+            "dnd-none": "\uf1f6",
+            "inhibited-notification": "\uf0f3 ",
+            "inhibited-none": "",
+            "dnd-inhibited-notification": "\uf1f6 ",
+            "dnd-inhibited-none": "\uf1f6"
+        },
+        "on-click": "swaync-client -t -sw",
+        "on-click-right": "swaync-client -d -sw"
+    },
+    // Lid-close behavior: a lock (orange) keeps running with the lid closed,
+    // a moon recedes while it suspends. Click toggles (scripts/lid-toggle.sh).
+    "custom/lid": {
+        "exec": "~/.config/sway/scripts/lid-toggle.sh status",
+        "return-type": "json",
+        "signal": 9,
+        "interval": "once",
+        "on-click": "~/.config/sway/scripts/lid-toggle.sh toggle"
+    },
+    // The lid lock outside the drawer, empty (hidden) while the lid suspends.
+    "custom/lid#alert": {
+        "exec": "~/.config/sway/scripts/lid-toggle.sh alert",
+        "return-type": "json",
+        "signal": 9,
+        "interval": "once",
+        "on-click": "~/.config/sway/scripts/lid-toggle.sh toggle"
+    },
+    "tray": {
+        "spacing": 8
+    },
+    "custom/power": {
+        "format": "\uf011",
+        "tooltip-format": "Lock, suspend, log out, reboot, shut down",
+        "on-click": "~/.config/sway/scripts/power-menu.sh"
+    }
+}

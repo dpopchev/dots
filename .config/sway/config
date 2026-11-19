@@ -1,0 +1,488 @@
+# ~/.config/sway/config -- tracked in the dots repository.
+# Copied from Fedora's /etc/sway/config; local changes are marked "t490:".
+#
+# Read `man 5 sway` for a complete reference.
+
+### Variables
+#
+# Logo key. Use Mod1 for Alt.
+set $mod Mod4
+# Home row direction keys, like vim
+set $left h
+set $down j
+set $up k
+set $right l
+# t490: alacritty instead of foot; it must be set here, before any binding uses it.
+set $term alacritty
+# Your preferred application launcher
+# Note: pass the final command to swaymsg so that the resulting window can be opened
+# on the original workspace that the command was run on.
+# Recommends: rofi-wayland
+set $rofi_cmd rofi \
+        -terminal '$term'
+# Opens on the applications with desktop files; Ctrl+Tab switches to the
+# executables from PATH, so no program shows twice.
+# TODO: add window with the next release of rofi-wayland
+set $menu $rofi_cmd -show drun -modes drun,run
+
+### Output configuration
+#
+# Default wallpaper (more resolutions are available in /usr/share/backgrounds/sway/)
+# Requires: desktop-backgrounds-compat, swaybg, jxl-pixbuf-loader
+output * bg /usr/share/backgrounds/default.jxl fill
+# t490: the built-in panel reports subpixel "unknown"; it is an RGB stripe.
+output eDP-1 subpixel rgb
+#
+# Example configuration:
+#
+#   output HDMI-A-1 resolution 1920x1080 position 1920,0
+#
+# You can get the names of your outputs by running: swaymsg -t get_outputs
+
+### Look
+#
+# t490: no title bars, a 4px border; the focused window's border is pink, the
+# one accent that reads on white (2.9:1) as well as dark (4.9:1) windows; the
+# rest recede into the background. The indicator (yellow) is the edge where
+# the next window opens; an urgent window is orange.
+default_border pixel 4
+default_floating_border pixel 4
+#                       border  backgr. text    indic.  child_border
+client.focused          #ff6188 #ff6188 #2d2a2e #ffd866 #ff6188
+client.focused_inactive #5b595c #403e41 #939293 #5b595c #5b595c
+client.unfocused        #403e41 #2d2a2e #939293 #403e41 #403e41
+client.urgent           #fc9867 #fc9867 #2d2a2e #fc9867 #fc9867
+
+### Audio
+#
+# t490: speakers and mic start muted. wireplumber may come up after sway, so
+# retry for up to 10s until both defaults exist.
+exec sh -c 'for i in $(seq 20); do wpctl set-mute @DEFAULT_AUDIO_SINK@ 1 && wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 && exit 0; sleep 0.5; done'
+
+### Night light
+#
+# t490: gammastep warms the screen from 21:00 to 07:00 (~/.config/gammastep/config.ini).
+exec gammastep
+
+### USB sticks
+#
+# t490: udiskie mounts a stick when it is plugged in and says so; waybar's
+# custom/mounts (scripts/mounts.sh) opens, unmounts and ejects it, and does
+# the same for network shares (~/.config/udiskie/config.yml).
+exec udiskie
+
+### Notifications
+#
+# t490: swaync shows them (~/.config/swaync/style.css); started here so
+# waybar's custom/notification finds it, though D-Bus would start it on the
+# first notification too.
+exec swaync
+
+### Calendar reminders
+#
+# t490: Google Calendar reminders pop up through swaync, checked each minute
+# by gcalcli (uv tool, pinned and authorized by setup-sway; scripts/cal-remind.sh).
+exec ~/.config/sway/scripts/cal-remind.sh loop
+
+### Clipboard history
+#
+# t490: cliphist keeps every copy (text and images; not what a password
+# manager marks sensitive); $mod+Shift+v picks one back (scripts/clip.sh).
+exec wl-paste --watch cliphist store
+
+### Idle configuration
+#
+# Example configuration:
+#
+# exec swayidle -w \
+#          timeout 300 'swaylock -f -c 000000' \
+#          timeout 600 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' \
+#          before-sleep 'swaylock -f -c 000000'
+#
+# This will lock your screen after 300 seconds of inactivity, then turn off
+# your displays after another 300 seconds, and turn your screens back on when
+# resumed. It will also lock your screen before your computer goes to sleep.
+
+### Input configuration
+#
+# Example configuration:
+#
+#   input "2:14:SynPS/2_Synaptics_TouchPad" {
+#       dwt enabled
+#       tap enabled
+#       natural_scroll enabled
+#       middle_emulation enabled
+#   }
+#
+# You can get the names of your inputs by running: swaymsg -t get_inputs
+# Read `man 5 sway-input` for more information about this section.
+
+# t490: English and Bulgarian (BDS). Alt+Shift cycles them as on Windows: on
+# release, and only when nothing else was pressed, so Alt+Shift+key chords
+# (tmux M-E, M-H...) stay in the current layout -- xkb's grp:alt_shift_toggle
+# would switch mid-chord. One binding per modifier released first. Each window
+# keeps its own layout (scripts/kblayout.sh); waybar shows it, a click picks.
+input type:keyboard {
+    xkb_layout us,bg
+}
+### Keyboard layout
+## next keyboard layout (en / bg), Alt and Shift pressed and released alone; each window keeps its own
+bindsym --release Mod1+Shift_L input type:keyboard xkb_switch_layout next
+bindsym --release Shift+Alt_L input type:keyboard xkb_switch_layout next
+exec ~/.config/sway/scripts/kblayout.sh track
+
+### Autotiling
+#
+# t490: autotiling-rs (Rust, built by cargo, pinned by setup-sway) splits the
+# focused window by its shape: beside when it is wider than tall, below
+# otherwise, so windows spiral without split keys. $mod+s / $mod+v still set
+# the split for the next window. ~/.local/bin is not on sway's PATH.
+exec ~/.local/bin/autotiling-rs
+
+### Workspace names
+#
+# t490: i3wsr (cargo, pinned by setup-sway) renames each numbered workspace to
+# its number, icons and app names (~/.config/i3wsr/config.toml); `workspace
+# number N` bindings keep working. ~/.local/bin is not on sway's PATH.
+exec ~/.local/bin/i3wsr --config ~/.config/i3wsr/config.toml
+
+### Window dimming
+#
+# t490: persway (cargo, pinned by setup-sway) dims unfocused tiled windows to
+# 0.9; floating and focused windows stay opaque. Opacity only: its layouts are
+# unused (manual). ~/.local/bin is not on sway's PATH.
+exec ~/.local/bin/persway daemon --default-layout manual -f '[tiling] opacity 0.9; opacity 1' -e '[tiling] opacity 1'
+
+### Monitors
+#
+# t490: kanshi applies the saved arrangement for the screens connected
+# whenever one comes or goes (~/.config/kanshi). $mod+p, as Windows' Win+P,
+# opens the menu: arrange in wdisplays, save the arrangement for this set of
+# screens, re-apply it (scripts/displays.sh).
+exec kanshi
+## displays: arrange (wdisplays) | save for these screens | re-apply
+bindsym --to-code $mod+p exec ~/.config/sway/scripts/displays.sh
+
+### Apps and session
+#
+# Basics:
+#
+    # Start a terminal
+    ## terminal (alacritty)
+    bindsym $mod+Return exec $term
+
+    # t490: no direct kill key; $mod+w then x asks before closing (see "Window menu").
+
+    # Start your launcher
+    ## launcher (rofi)
+    bindsym --to-code $mod+d exec $menu
+
+    # t490: $mod+n opens / closes the notification panel, $mod+Shift+n
+    # toggles do not disturb.
+    ## notification panel
+    bindsym --to-code $mod+n exec swaync-client -t -sw
+    ## do not disturb toggle
+    bindsym --to-code $mod+Shift+n exec swaync-client -d -sw
+
+    # Drag floating windows by holding down $mod and left mouse button.
+    # Resize them with right mouse button + $mod.
+    # Despite the name, also works for non-floating windows.
+    # Change normal to inverse to use left mouse button for resizing and right
+    # mouse button for dragging.
+    floating_modifier $mod normal
+
+    # Reload the configuration file
+    ## reload the sway config
+    bindsym --to-code $mod+Shift+c reload
+    # t490: $mod+Shift+r reloads too, as M-R does in tmux.
+    ## reload the sway config
+    bindsym --to-code $mod+Shift+r reload
+
+    # t490: $mod+? opens the key cheat sheet, as M-? does in tmux; q closes it.
+    ## this sheet (Win+?); q closes it
+    bindsym --to-code $mod+Shift+slash exec $term --class sway-help -e ~/.config/sway/scripts/help.sh
+    for_window [app_id="sway-help"] floating enable, resize set 820 900
+    # t490: the waybar cpu / memory / disk breakdowns (scripts/sysinfo.sh); q closes.
+    for_window [app_id="sway-info"] floating enable, resize set 900 700
+
+    # t490: focus changes on click or keys only; hovering does not move it.
+    # Scroll still reaches the window under the pointer without focusing it.
+    focus_follows_mouse no
+
+    # t490: $mod+/ picks an open window by name, as M-/ picks a tmux session.
+    ## pick an open window by name (rofi)
+    bindsym --to-code $mod+slash exec $rofi_cmd -show window
+
+    # Exit sway (logs you out of your Wayland session)
+    # t490: Session menu. $mod+Shift+e opens it, sway's stock exit key
+    # ($mod+Shift+s snips, as on Windows); exit asks first. Sway cannot restart in place: r reloads the config
+    # and keeps every window, e ends the session back to the login screen.
+    set $mode_session "SESSION: r reload config | e exit sway | Esc cancel"
+    set $mode_exit "EXIT sway and close every window? y yes | n / Esc no"
+    ## session menu (Win+Shift+e)
+    mode $mode_session {
+        ## reload the sway config, every window kept
+        bindsym --to-code r reload, mode "default"
+        ## exit sway, asks first
+        bindsym --to-code e mode $mode_exit
+        ## cancel
+        bindsym Escape mode "default"
+        bindsym Return mode "default"
+        bindsym --to-code q mode "default"
+    }
+    ## exit sway? (session menu, then e)
+    mode $mode_exit {
+        ## yes: exit sway, closing every window
+        bindsym --to-code y exec swaymsg exit
+        ## no, cancel
+        bindsym --to-code n mode "default"
+        bindsym Escape mode "default"
+        bindsym Return mode "default"
+        bindsym --to-code q mode "default"
+    }
+    ## session menu: r reload | e exit sway (asks) | Esc
+    bindsym --to-code $mod+Shift+e mode $mode_session
+
+    # t490: $mod+Shift+s snips as Windows 11 does: drag an area or click a
+    # window or output; the picture is copied and kept in
+    # ~/Pictures/Screenshots, and its notification opens swappy to annotate.
+    ## snip: drag an area or click a window, Esc cancels; copied and saved, the notification annotates
+    bindsym --to-code $mod+Shift+s exec ~/.config/sway/scripts/snip.sh
+
+    # t490: $mod+Shift+v is the clipboard history, as Windows 11's Win+V
+    # ($mod+v stays the split): Enter copies the pick back.
+    ## clipboard history: Enter copies it back | Shift+Delete forgets one
+    bindsym --to-code $mod+Shift+v exec ~/.config/sway/scripts/clip.sh
+
+    # t490: $mod+BackSpace locks with scripts/lock.sh, the same lock that idle,
+    # sleep and `loginctl lock-session` run (config.d/90-swayidle.conf). Called
+    # directly so the key locks even when swayidle is not running.
+    ## lock the screen (the same lock as idle and sleep)
+    bindsym $mod+BackSpace exec ~/.config/sway/scripts/lock.sh
+#
+# Moving around:
+#
+### Windows: focus and move
+    # Move your focus around
+    ## focus left / down / up / right
+    bindsym --to-code $mod+$left focus left
+    bindsym --to-code $mod+$down focus down
+    bindsym --to-code $mod+$up focus up
+    bindsym --to-code $mod+$right focus right
+    # Or use $mod+[up|down|left|right]
+    ## focus, with the arrows
+    bindsym $mod+Left focus left
+    bindsym $mod+Down focus down
+    bindsym $mod+Up focus up
+    bindsym $mod+Right focus right
+
+    # Move the focused window with the same, but add Shift
+    ## move the window left / down / up / right
+    bindsym --to-code $mod+Shift+$left move left
+    bindsym --to-code $mod+Shift+$down move down
+    bindsym --to-code $mod+Shift+$up move up
+    bindsym --to-code $mod+Shift+$right move right
+    # Ditto, with arrow keys
+    ## move the window, with the arrows
+    bindsym $mod+Shift+Left move left
+    bindsym $mod+Shift+Down move down
+    bindsym $mod+Shift+Up move up
+    bindsym $mod+Shift+Right move right
+#
+# Workspaces:
+#
+### Workspaces
+    # Switch to workspace
+    ## go to workspace 1-10
+    bindsym $mod+1 workspace number 1
+    bindsym $mod+2 workspace number 2
+    bindsym $mod+3 workspace number 3
+    bindsym $mod+4 workspace number 4
+    bindsym $mod+5 workspace number 5
+    bindsym $mod+6 workspace number 6
+    bindsym $mod+7 workspace number 7
+    bindsym $mod+8 workspace number 8
+    bindsym $mod+9 workspace number 9
+    bindsym $mod+0 workspace number 10
+    # Move focused container to workspace
+    ## send the window to workspace 1-10
+    bindsym $mod+Shift+1 move container to workspace number 1
+    bindsym $mod+Shift+2 move container to workspace number 2
+    bindsym $mod+Shift+3 move container to workspace number 3
+    bindsym $mod+Shift+4 move container to workspace number 4
+    bindsym $mod+Shift+5 move container to workspace number 5
+    bindsym $mod+Shift+6 move container to workspace number 6
+    bindsym $mod+Shift+7 move container to workspace number 7
+    bindsym $mod+Shift+8 move container to workspace number 8
+    bindsym $mod+Shift+9 move container to workspace number 9
+    bindsym $mod+Shift+0 move container to workspace number 10
+    # Note: workspaces can have any name you want, not just numbers.
+    # We just use 1-10 as the default.
+
+    # t490: cycle workspaces on this output, as M-o / M-O cycle tmux windows.
+    ## next workspace on this output
+    bindsym --to-code $mod+o workspace next_on_output
+    ## previous workspace on this output
+    bindsym --to-code $mod+Shift+o workspace prev_on_output
+    ## the previous workspace, back and forth
+    bindsym $mod+Tab workspace back_and_forth
+
+    # t490: $mod+m then 1-0 sends the window to that workspace, as M-m does
+    # with a tmux pane; focus stays put. $mod+Shift+1..0 above still works.
+    set $mode_move "MOVE: 1-0 send to workspace | Esc cancel"
+    ## move menu (Win+m)
+    mode $mode_move {
+        ## send the window to workspace 1-10, focus stays
+        bindsym 1 move container to workspace number 1, mode "default"
+        bindsym 2 move container to workspace number 2, mode "default"
+        bindsym 3 move container to workspace number 3, mode "default"
+        bindsym 4 move container to workspace number 4, mode "default"
+        bindsym 5 move container to workspace number 5, mode "default"
+        bindsym 6 move container to workspace number 6, mode "default"
+        bindsym 7 move container to workspace number 7, mode "default"
+        bindsym 8 move container to workspace number 8, mode "default"
+        bindsym 9 move container to workspace number 9, mode "default"
+        bindsym 0 move container to workspace number 10, mode "default"
+        ## cancel
+        bindsym Escape mode "default"
+        bindsym --to-code q mode "default"
+        bindsym Return mode "default"
+    }
+    ## move menu: then 1-0 sends the window to that workspace
+    bindsym --to-code $mod+m mode $mode_move
+#
+# Layout stuff:
+#
+### Windows: layout
+    # You can "split" the current object of your focus with
+    # $mod+b or $mod+v, for horizontal and vertical splits
+    # respectively.
+    ## next window opens beside / below (autotiling picks by shape without them)
+    bindsym --to-code $mod+b splith
+    bindsym --to-code $mod+v splitv
+    # t490: $mod+s splits beside, as M-s does in tmux (M-v below matches already).
+    ## next window opens beside, as M-s in tmux
+    bindsym --to-code $mod+s splith
+
+    # t490: Window menu. $mod+w opens a one-shot menu, as M-w does in tmux; the
+    # split toggle and the kill live here, and kill asks first; tabbed and
+    # stacking are unbound (unused). The bar shows the menu's name, which lists
+    # its keys.
+    set $mode_window "WINDOW: e toggle split | f float | x kill | Esc cancel"
+    set $mode_kill "KILL this window? y yes | n / Esc no"
+    ## window menu (Win+w)
+    mode $mode_window {
+        ## toggle the split
+        bindsym --to-code e layout toggle split, mode "default"
+        ## float toggle
+        bindsym --to-code f floating toggle, mode "default"
+        ## kill the window, asks first
+        bindsym --to-code x mode $mode_kill
+        ## cancel
+        bindsym Escape mode "default"
+        bindsym Return mode "default"
+        bindsym --to-code q mode "default"
+    }
+    ## kill this window? (window menu, then x)
+    mode $mode_kill {
+        ## yes: kill it
+        bindsym --to-code y kill, mode "default"
+        ## no, cancel
+        bindsym --to-code n mode "default"
+        bindsym Escape mode "default"
+        bindsym Return mode "default"
+        bindsym --to-code q mode "default"
+    }
+    ## window menu: e toggle split | f float | x kill (asks) | Esc
+    bindsym --to-code $mod+w mode $mode_window
+
+    # Make the current focus fullscreen
+    ## fullscreen toggle
+    bindsym --to-code $mod+f fullscreen
+    # t490: $mod+z too, as M-z zooms a tmux pane.
+    ## fullscreen toggle, as M-z in tmux
+    bindsym --to-code $mod+z fullscreen
+
+    # Toggle the current focus between tiling and floating mode
+    ## float toggle; on a shown scratchpad window, tile it back
+    bindsym $mod+Shift+space floating toggle
+
+    # Swap focus between the tiling area and the floating area
+    ## focus tiling / floating
+    bindsym $mod+space focus mode_toggle
+
+    # Move focus to the parent container
+    ## focus the parent container
+    bindsym --to-code $mod+a focus parent
+#
+# Scratchpad:
+#
+### Scratchpad
+    # Sway has a "scratchpad", which is a bag of holding for windows.
+    # You can send windows there and get them back later.
+
+    # Move the currently focused window to the scratchpad
+    ## send the window to the scratchpad
+    bindsym --to-code $mod+Shift+minus move scratchpad
+
+    # Show the next scratchpad window or hide the focused scratchpad window.
+    # If there are multiple scratchpad windows, this command cycles through them.
+    ## show / hide it; again cycles when several are parked
+    bindsym --to-code $mod+minus scratchpad show
+    # t490: $mod+= picks a parked window by name instead of cycling.
+    ## pick a parked window by name (rofi), show it
+    bindsym --to-code $mod+equal exec ~/.config/sway/scripts/scratch-pick.sh
+#
+# Resizing containers:
+#
+### Windows: resize
+## resize mode (Win+r)
+mode "resize" {
+    # left will shrink the containers width
+    # right will grow the containers width
+    # up will shrink the containers height
+    # down will grow the containers height
+    ## shrink width / grow height / shrink height / grow width
+    bindsym --to-code $left resize shrink width 50px
+    bindsym --to-code $down resize grow height 50px
+    bindsym --to-code $up resize shrink height 50px
+    bindsym --to-code $right resize grow width 50px
+
+    # Ditto, with arrow keys
+    ## the same, with the arrows
+    bindsym Left resize shrink width 50px
+    bindsym Down resize grow height 50px
+    bindsym Up resize shrink height 50px
+    bindsym Right resize grow width 50px
+
+    # Return to default mode
+    ## leave resize mode
+    bindsym Return mode "default"
+    bindsym Escape mode "default"
+    bindsym --to-code q mode "default"
+}
+## resize mode: h/j/k/l, Esc, Enter or q leaves
+bindsym --to-code $mod+r mode "resize"
+
+# Include configs from 3 locations:
+#  - /usr/share/sway/config.d
+#  - /etc/sway/config.d
+#  - $XDG_CONFIG_HOME/sway/config.d ($HOME/.config/sway/config.d)
+#
+# If multiple directories contain the files with the same name, the later
+# directory takes precedence; `$XDG_CONFIG_HOME/sway/config.d/20-swayidle.conf`
+# will always be loaded instead of `/usr/share/sway/config.d/20-swayidle.conf`
+# or `/etc/sway/config.d/20-swayidle.conf`
+#
+# This mechanism permits overriding our default configuration per-system
+# (/etc) or per-user ($XDG_CONFIG_HOME) basis. Just create the file you
+# want to modify/override in the higher-level directory.
+#
+# For example, to disable the default bar from Fedora configs, you'll need to
+#     $ echo -n > "$HOME/.config/sway/config.d/90-bar.conf"
+#
+# Note the quoting, the $() and the arguments quoting. All the parts are equally
+# important to make the magic work. And if you want to learn the secret behind
+# the trick, it's all in the `wordexp(3)`.
+#
+include '$(/usr/libexec/sway/layered-include "/usr/share/sway/config.d/*.conf" "/etc/sway/config.d/*.conf" "${XDG_CONFIG_HOME:-$HOME/.config}/sway/config.d/*.conf")'

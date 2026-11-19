@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Check that lid-toggle.sh holds and releases a handle-lid-switch inhibitor; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/lid-toggle.sh}"
+tmp="$(mktemp -d)"
+export LID_STATE_DIR="$tmp"
+pidfile="$tmp/lid-inhibit.pid"
+
+cleanup() {
+    # Only the pid the script wrote into the scratch state dir is ended; the live state is never addressed.
+    if [[ -r "$pidfile" ]]; then
+        kill "$(cat "$pidfile")" 2>/dev/null || true
+    fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -x "$script" ]] || fail "no executable lid script at $script"
+command -v systemd-inhibit >/dev/null || fail "systemd-inhibit is not installed"
+
+"$script" toggle >"$tmp/toggle1.log" 2>&1 || fail "first toggle failed: $(tail -1 "$tmp/toggle1.log")"
+[[ -r "$pidfile" ]] || fail "no pid file after the first toggle"
+pid="$(cat "$pidfile")"
+kill -0 "$pid" 2>/dev/null || fail "pid $pid is not alive after the first toggle"
+systemd-inhibit --list --no-pager 2>/dev/null | grep -E "[[:space:]]$pid[[:space:]].*handle-lid-switch" >/dev/null ||
+    fail "no handle-lid-switch lock held by pid $pid"
+"$script" status | grep -E '"class": *"keep"' >/dev/null || fail "status class is not keep after the first toggle"
+
+"$script" toggle >"$tmp/toggle2.log" 2>&1 || fail "second toggle failed: $(tail -1 "$tmp/toggle2.log")"
+for _ in $(seq 25); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+done
+if kill -0 "$pid" 2>/dev/null; then
+    fail "pid $pid is still alive after the second toggle"
+fi
+"$script" status | grep -E '"class": *"suspend"' >/dev/null || fail "status class is not suspend after the second toggle"
+
+echo "lock held by pid $pid, released by the second toggle"
+
+# lid-closed case: the fake lock appends a line to a log; it runs only while the inhibitor is held.
+lock_log="$tmp/lock.log"
+fake_lock="$tmp/fake-lock.sh"
+printf '#!/usr/bin/env bash\necho locked >>"%s"\n' "$lock_log" >"$fake_lock"
+chmod +x "$fake_lock"
+: >"$lock_log"
+export LOCK_CMD="$fake_lock"
+
+"$script" toggle >"$tmp/toggle3.log" 2>&1 || fail "third toggle failed: $(tail -1 "$tmp/toggle3.log")"
+lid_status=0
+"$script" lid-closed >"$tmp/lid1.log" 2>&1 || lid_status=$?
+held="$(wc -l <"$lock_log")"
+
+pid="$(cat "$pidfile")"
+"$script" toggle >"$tmp/toggle4.log" 2>&1 || fail "fourth toggle failed: $(tail -1 "$tmp/toggle4.log")"
+for _ in $(seq 25); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+done
+lid_status=0
+"$script" lid-closed >"$tmp/lid2.log" 2>&1 || lid_status=$?
+notheld=$(($(wc -l <"$lock_log") - held))
+
+echo "lid-lock: held=$held notheld=$notheld"
+[[ "$held" -eq 1 && "$notheld" -eq 0 ]] || fail "lid-closed must lock once while held and never when released"
+echo "PASS"

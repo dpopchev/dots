@@ -1,0 +1,25 @@
+# ~/.config/i3wsr/config.toml -- tracked in the dots repository.
+# i3wsr names each workspace "N icon name" by its windows (Hack Nerd Font glyphs, ASCII escapes);
+# the icon is looked up by the alias, so one entry per app. Started from ~/.config/sway/config.
+
+[general]
+separator = " "
+default_icon = "\uf2d0"
+
+[options]
+remove_duplicates = true
+
+[aliases.app_id]
+"^org\\.mozilla\\.firefox$" = "firefox"
+"^Alacritty$" = "alacritty"
+"^[Tt]hunar$" = "thunar"
+"^org\\.pulseaudio\\.pavucontrol$" = "pavucontrol"
+"^nm-connection-editor$" = "network"
+
+[icons]
+firefox = "\uf269"
+alacritty = "\uf120"
+foot = "\uf120"
+thunar = "\uf07b"
+pavucontrol = "\uf028"
+network = "\uf1eb"

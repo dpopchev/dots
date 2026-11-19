@@ -1,0 +1,14 @@
+XF86MonBrightnessDown	screen brightness down
+XF86MonBrightnessUp	screen brightness up
+XF86AudioPlay	media play / pause
+XF86AudioStop	media stop
+XF86AudioForward	media skip forward 10 s
+XF86AudioNext	media next track
+XF86AudioPause	media pause
+XF86AudioPrev	media previous track
+XF86AudioRewind	media skip back 10 s
+XF86AudioRaiseVolume	volume up
+XF86AudioLowerVolume	volume down
+XF86AudioMute	mute / unmute the speakers
+XF86AudioMicMute	mute / unmute the microphone
+Win+Pause	toggle passthrough mode: keys go to the focused app

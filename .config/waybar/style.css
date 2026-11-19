@@ -1,0 +1,149 @@
+/* ~/.config/waybar/style.css -- tracked in the dots repository. Monokai Pro, as tmux. */
+* {
+    font-family: "Hack Nerd Font Propo", monospace;
+    font-size: 14px;
+    min-height: 0;
+}
+
+window#waybar {
+    background: #2d2a2e;
+    color: #fcfcfa;
+}
+
+#workspaces button {
+    padding: 0 8px;
+    color: #939293;
+    border-radius: 0;
+}
+#workspaces button.focused {
+    color: #2d2a2e;
+    background: #a9dc76;
+}
+#workspaces button.urgent {
+    color: #2d2a2e;
+    background: #ff6188;
+}
+
+#mode {
+    padding: 0 10px;
+    color: #2d2a2e;
+    background: #ffd866;
+    font-weight: bold;
+}
+
+#scratchpad,
+#window,
+#clock,
+#mpris,
+#pulseaudio,
+#network,
+#network.wifi,
+#network.ethernet,
+#custom-mounts,
+#custom-notification,
+#language,
+#custom-load,
+#power-profiles-daemon,
+#cpu,
+#memory,
+#disk,
+#custom-swap,
+#battery,
+#tray,
+#custom-lid,
+#custom-camera,
+#custom-home,
+#custom-power {
+    padding: 0 6px;
+}
+#window { padding: 0 16px; }
+
+#scratchpad { color: #ab9df2; }
+#clock { color: #fcfcfa; }
+#mpris { color: #78dce8; }
+#mpris.paused { color: #939293; }
+
+#pulseaudio.muted { color: #939293; }
+/* No network at all is loud; a link without an address is a warning. */
+#network.disconnected {
+    color: #2d2a2e;
+    background: #ff6188;
+}
+#network.linked,
+#network.wifi.linked,
+#network.ethernet.linked { color: #fc9867; }
+/* A live mic stands out; a muted one recedes. */
+#pulseaudio.mic,
+#pulseaudio.mic-alert {
+    color: #2d2a2e;
+    background: #ff6188;
+}
+#pulseaudio.mic-alert.source-muted {
+    background: transparent;
+}
+#pulseaudio.mic.source-muted {
+    color: #939293;
+    background: transparent;
+}
+#battery.charging,
+#battery.home.charging,
+#battery.plugged { color: #a9dc76; }
+#battery.warning:not(.charging),
+#battery.home.warning:not(.charging) { color: #fc9867; }
+#battery.critical:not(.charging),
+#battery.home.critical:not(.charging) {
+    color: #2d2a2e;
+    background: #ff6188;
+}
+
+/* A stick moving data must not be pulled; one not mounted recedes. */
+#custom-mounts.busy { color: #fc9867; }
+#custom-mounts.flushing { color: #ff6188; }
+#custom-mounts.unmounted { color: #939293; }
+
+/* Unread notifications wait in cyan beside the white clock; do not disturb
+ * recedes. */
+#custom-notification.notification,
+#custom-notification.inhibited-notification { color: #78dce8; }
+#custom-notification.dnd-notification,
+#custom-notification.dnd-none,
+#custom-notification.dnd-inhibited-notification,
+#custom-notification.dnd-inhibited-none { color: #939293; }
+
+/* Saving power is green, performance warm; balanced keeps the bar color. */
+#power-profiles-daemon.power-saver { color: #a9dc76; }
+#power-profiles-daemon.performance { color: #fc9867; }
+
+/* The memory and disk alerts: yellow past warning, red past critical. */
+#memory.alert.warning,
+#disk.alert.warning { color: #ffd866; }
+#memory.alert.critical,
+#disk.alert.critical {
+    color: #2d2a2e;
+    background: #ff6188;
+}
+/* RAM struggling (swap in use or a pressure stall): yellow, then red. */
+#custom-swap.warning { color: #ffd866; }
+#custom-swap.critical {
+    color: #2d2a2e;
+    background: #ff6188;
+}
+
+/* Keeping the machine awake with the lid closed is orange; suspending recedes. */
+#custom-lid.keep,
+#custom-lid.alert.keep { color: #fc9867; }
+#custom-lid.suspend { color: #939293; }
+
+/* A camera that is off or not found recedes. */
+#custom-camera.off,
+#custom-camera.missing { color: #939293; }
+
+#custom-power {
+    color: #ff6188;
+    padding-right: 12px;
+}
+
+tooltip {
+    background: #2d2a2e;
+    border: 1px solid #727072;
+}

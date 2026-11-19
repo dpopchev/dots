@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Check that mounts.sh menu offers one flat list of actions; runs it once on fakes only, prints the rofi call count and the first list, then PASS or FAIL, exit 1 on FAIL.
+#
+# The stick is a fake hotplug disk with two mounted partitions (Ventoy,
+# VTOYEFI); rofi, udisksctl and notify-send only log, so no real device, mount
+# or window is touched. The fake rofi picks nothing (exit 1), so the menu ends
+# after its first question.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/mounts.sh}"
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -r "$script" ]] || fail "no readable mounts.sh at $script"
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/mounts-menu-check.XXXXXX")"
+cleanup() {
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fake() {
+    printf '#!/usr/bin/env bash\n%s\n' "$2" >"$tmp/bin/$1"
+    chmod +x "$tmp/bin/$1"
+}
+
+mkdir -p "$tmp/bin"
+
+# One hotplug disk with two mounted partitions under the MEDIA dir of
+# mounts.sh. mounts.sh asks for --tree, so the fake answers the tree.
+fake lsblk "cat <<'EOF'
+{\"blockdevices\":[{\"path\":\"/dev/sdz\",\"label\":null,\"fstype\":null,\"size\":\"8G\",\"mountpoint\":null,\"hotplug\":true,\"rm\":true,\"type\":\"disk\",
+ \"children\":[{\"path\":\"/dev/sdz1\",\"label\":\"Ventoy\",\"fstype\":\"exfat\",\"size\":\"7G\",\"mountpoint\":\"/run/media/$USER/Ventoy\",\"hotplug\":true,\"rm\":true,\"type\":\"part\"},
+ {\"path\":\"/dev/sdz2\",\"label\":\"VTOYEFI\",\"fstype\":\"vfat\",\"size\":\"32M\",\"mountpoint\":\"/run/media/$USER/VTOYEFI\",\"hotplug\":true,\"rm\":true,\"type\":\"part\"}]}]}
+EOF"
+fake findmnt 'echo "{\"filesystems\":[]}"'
+fake gio 'exit 0'
+fake fuser 'exit 1'
+fake udisksctl "echo \"udisksctl \$*\" >>'$tmp/effects'"
+fake notify-send "echo \"notify-send \$*\" >>'$tmp/effects'"
+# Logs each call: a dmenu call's stdin rows after a "call" line, any other call (-e) as "other".
+fake rofi "if [[ \" \$* \" == *' -dmenu '* ]]; then
+    echo call >>'$tmp/rofi.log'
+    cat >>'$tmp/rofi.log'
+else
+    echo \"other: \$*\" >>'$tmp/rofi.log'
+fi
+exit 1"
+
+: >"$tmp/rofi.log"
+timeout 10 env PATH="$tmp/bin:$PATH" bash "$script" menu \
+    >"$tmp/out" 2>"$tmp/err" </dev/null || true
+
+calls="$(grep -c -E '^(call|other:)' "$tmp/rofi.log" || true)"
+echo "$calls rofi call(s); rows of the first:"
+sed -n '2,/^call$/p' "$tmp/rofi.log" | grep -v '^call$' | sed 's/^/  /' || true
+
+rows="$(sed -n '2,/^call$/p' "$tmp/rofi.log" | grep -v '^call$' || true)"
+((calls == 1)) || fail "expected one rofi call, got $calls: $(tail -3 "$tmp/err")"
+for want in 'Ventoy: open' 'Ventoy: unmount' 'VTOYEFI: open' 'VTOYEFI: unmount'; do
+    grep -qF "$want" <<<"$rows" || fail "no row '$want' in the list"
+done
+(($(grep -c '^Eject' <<<"$rows" || true) == 1)) || fail "expected one row starting with Eject"
+echo "PASS"

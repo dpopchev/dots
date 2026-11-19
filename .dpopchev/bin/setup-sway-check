@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# Check that modules/setup-sway asks up front, before its first package call, whether to set up the Google Calendar reminders (gcalcli), installing gcalcli only on yes; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+#
+# The check runs the real module, so it isolates it by construction: HOME and
+# every XDG dir and TMPDIR sit in one mktemp scratch dir (removed by a trap);
+# PATH holds two scratch dirs and nothing else -- fakes that log their call for
+# every command that changes the machine or the session, and symlinks to a
+# short allowlist of read-only tools. An unlisted command fails as not found.
+#
+# The question is detected loosely: a line of the module's output that mentions
+# both "calendar" and "google" (any case), printed before the first fake sudo,
+# dnf or rpm call. Case 1 answers n, case 2 answers y on a pseudo terminal
+# (python3 pty; script(1) is not installed everywhere), case 3 runs with stdin
+# /dev/null. Case 2 expects the OAuth warning line "not authorized"; case 3
+# expects exactly one [warn] line mentioning calendar or reminders that names
+# how to set them up (run, re-run, set up or setup).
+#
+# The cargo installs do not depend on the calendar answer, so they are asserted
+# on case 1 (n). The fake cargo logs "cargo <args>" and answers
+# "install --list" from a file the case controls (empty by default). Looked
+# for in the log: a "dnf install" line (optionally after "sudo ") holding the
+# word cargo; for each of autotiling-rs, i3wsr and persway one line starting
+# "cargo install " (not --list) that holds --locked and "--root
+# <scratch HOME>/.local", plus for autotiling-rs "--git
+# https://github.com/ammgws/autotiling-rs" and "--tag v0.2.1", for i3wsr
+# "--version 3.1.2", for persway "--version 0.6.2". Case 4 (stdin /dev/null)
+# fills the list with the three installs, in the real "cargo install --list"
+# format, and expects no "cargo install " line other than --list.
+#
+# Progress, so the module never looks hung while cargo compiles: on case 1 each
+# of autotiling-rs, i3wsr and persway needs a module output line (not an @@FAKE
+# marker) holding the helper name and the word cargo (any case), at a terminal
+# line before that helper's "@@FAKE cargo install" marker. On case 4 the output
+# needs exactly one line holding both "already installed" (any case) and the
+# helper name, per helper.
+set -Eeuo pipefail
+
+here="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")"
+module="$here/../modules/setup-sway"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -r "$module" ]] || fail "no module at $module"
+
+scratch="$tmp/scratch"
+fakes="$tmp/fakes"
+tools="$tmp/tools"
+mkdir -p "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/cache" "$scratch/state" "$scratch/run" "$scratch/tmp" "$fakes" "$tools"
+chmod 700 "$scratch/run"
+calls="$tmp/calls"
+: >"$calls"
+
+# One fake body, copied under every name: it logs "<name> <args>" and, on a
+# terminal case, a marker line on the terminal so the order against the
+# module's own output is kept.
+cat >"$fakes/_fake" <<'FAKE'
+#!/usr/bin/bash
+name="${0##*/}"
+printf '%s %s\n' "$name" "$*" >>"$FAKE_LOG"
+if [[ -n "${FAKE_TTY:-}" ]]; then printf '@@FAKE %s %s\n' "$name" "$*" >/dev/tty 2>/dev/null || true; fi
+case "$name" in
+rpm | dpkg | pacman) exit 1 ;;
+esac
+exit 0
+FAKE
+chmod +x "$fakes/_fake"
+
+# Every command that changes the machine or the session, the package managers
+# of lib/pkg.sh, and every command require_cmd asks for (a fake that exits 0).
+faked=(
+    sudo dnf rpm uv swaymsg systemctl gsettings fc-list pkexec kanshictl
+    pacman apt-get dpkg zypper pkill pgrep gcalcli sway swaync-client
+    rofi swaybg gammastep swayidle swaylock grim magick jq waybar pavucontrol
+    wpctl nm-connection-editor udiskie udisksctl thunar fuser swaync
+    notify-send setpriv grimshot slurp wl-copy xdg-user-dir swappy cliphist
+    kanshi wdisplays cargo
+)
+for name in "${faked[@]}"; do
+    cp "$fakes/_fake" "$fakes/$name"
+done
+
+# The fake cargo logs like the others and answers "install --list --root DIR"
+# from the file $FAKE_CARGO_LIST (empty by default, rewritten by the case).
+cat >"$fakes/cargo" <<'FAKE'
+#!/usr/bin/bash
+printf 'cargo %s\n' "$*" >>"$FAKE_LOG"
+if [[ -n "${FAKE_TTY:-}" ]]; then printf '@@FAKE cargo %s\n' "$*" >/dev/tty 2>/dev/null || true; fi
+if [[ "${1:-}" == install && "${2:-}" == --list ]]; then
+    [[ -f "${FAKE_CARGO_LIST:-}" ]] && cat "$FAKE_CARGO_LIST"
+fi
+exit 0
+FAKE
+chmod +x "$fakes/cargo"
+cargo_list="$tmp/cargo-list"
+: >"$cargo_list"
+
+# Read-only tools the module and lib/ run, linked from the real PATH.
+allowed=(bash dirname mktemp rm cat grep)
+for name in "${allowed[@]}"; do
+    real="$(command -v "$name")" || fail "allowlisted tool $name is missing on this machine"
+    ln -s "$real" "$tools/$name"
+done
+
+envv=(
+    "HOME=$scratch/home"
+    "XDG_CONFIG_HOME=$scratch/config"
+    "XDG_DATA_HOME=$scratch/data"
+    "XDG_CACHE_HOME=$scratch/cache"
+    "XDG_STATE_HOME=$scratch/state"
+    "XDG_RUNTIME_DIR=$scratch/run"
+    "TMPDIR=$scratch/tmp"
+    "PATH=$fakes:$tools"
+    "USER=probe"
+    "TERM=dumb"
+    "NO_COLOR=1"
+    "FAKE_LOG=$calls"
+    "FAKE_CARGO_LIST=$cargo_list"
+)
+ISO=(/usr/bin/env -i "${envv[@]}")
+
+# Self-test: the fakes win on PATH, nothing real is reachable, a fake logs.
+iso="$("${ISO[@]}" /usr/bin/bash -c '
+    case ":$PATH:" in *:/usr/bin:* | *:/bin:* | *:/usr/sbin:* | *:/usr/local/bin:*) echo "system dir on PATH"; exit 1 ;; esac
+    for c in sudo dnf rpm uv swaymsg systemctl gsettings fc-list pkexec kanshictl cargo; do
+        p="$(command -v "$c")" || { echo "$c does not resolve"; exit 1; }
+        [[ "$p" == '"$fakes"'/* ]] || { echo "$c resolves outside the fakes: $p"; exit 1; }
+    done
+    for c in ls curl python3 gdbus; do
+        if command -v "$c" >/dev/null; then echo "unlisted $c is reachable"; exit 1; fi
+    done
+    sudo probe-arg
+' 2>&1)" || fail "fakes are not isolated: $iso"
+[[ "$(cat "$calls")" == "sudo probe-arg" ]] || fail "the fake sudo did not log its call (log: $(tr '\n' ';' <"$calls"))"
+: >"$calls"
+echo "fakes: isolated"
+
+# Run the module on a pseudo terminal, answering $1; the transcript goes to $2.
+run_tty() {
+    python3 -I -c '
+import os, pty, select, sys, time
+
+answer, out, *argv = sys.argv[1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(argv[0], argv)
+os.write(fd, answer.encode() + b"\n")
+deadline = time.time() + 20
+buf = b""
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+    done, _ = os.waitpid(pid, os.WNOHANG)
+    if done:
+        try:
+            while select.select([fd], [], [], 0.1)[0]:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                buf += chunk
+        except OSError:
+            pass
+        break
+else:
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    buf += b"\n@@TIMEOUT\n"
+open(out, "wb").write(buf)
+' "$1" "$2" "${ISO[@]}" FAKE_TTY=1 /usr/bin/bash "$module"
+}
+
+# Case 1: n on a terminal -- the question comes before any package call, no gcalcli install.
+: >"$calls"
+run_tty n "$tmp/t1" || fail "case 1: the terminal harness failed"
+tr -d '\r' <"$tmp/t1" >"$tmp/t1.txt"
+command grep -q '^@@TIMEOUT' "$tmp/t1.txt" && fail "case 1: the module waited on input for 20s"
+q="$(command grep -in '^[^@].*calendar' "$tmp/t1.txt" | command grep -i google | head -n 1 | cut -d: -f1 || true)"
+pk="$(command grep -n '^@@FAKE \(rpm\|dnf\|sudo\) ' "$tmp/t1.txt" | head -n 1 | cut -d: -f1 || true)"
+if [[ -z "$q" ]]; then
+    fail "case 1 (n): no question naming the calendar and Google was printed (first package call at line ${pk:-none})"
+fi
+if [[ -n "$pk" ]] && ((q > pk)); then
+    fail "case 1 (n): the calendar question (line $q) comes after the first package call (line $pk)"
+fi
+if command grep -q '^uv tool install.*gcalcli' "$calls"; then
+    fail "case 1 (n): gcalcli was installed after the answer n"
+fi
+
+# The cargo installs do not depend on the calendar answer: asserted on case 1 (n).
+# The fake dnf install line must hold the word cargo.
+command grep -Eq '^(sudo )?dnf install .*(^| )cargo( |$)' "$calls" || fail "case 1 (n): cargo is missing from the fake dnf install arguments (log: $(tr '\n' ';' <"$calls"))"
+# One fake "cargo install" line per helper (the --list query is not one), each
+# holding --locked, --root <scratch HOME>/.local and its pin.
+cargo_line() {
+    command grep '^cargo install ' "$calls" | command grep -v -- '--list' | command grep -F -- "$1" | head -n 1
+}
+want_cargo() { # <label> <crate name> <pin text>...
+    local label="$1" crate="$2" line piece
+    shift 2
+    line="$(cargo_line "$crate")"
+    [[ -n "$line" ]] || fail "cargo install of $label was not logged (log: $(tr '\n' ';' <"$calls"))"
+    for piece in --locked "--root $scratch/home/.local" "$@"; do
+        [[ "$line" == *"$piece"* ]] || fail "cargo install of $label lacks '$piece' (logged: $line)"
+    done
+}
+want_cargo autotiling-rs autotiling-rs "--git https://github.com/ammgws/autotiling-rs" "--tag v0.2.1"
+want_cargo i3wsr i3wsr "--version 3.1.2"
+want_cargo persway persway "--version 0.6.2"
+# A progress line before each build: a module output line (not an @@FAKE
+# marker) naming the helper and the word cargo, ahead of that helper's fake
+# "cargo install" marker on the terminal.
+want_progress() { # <crate name>
+    local crate="$1" p m
+    m="$(command grep -n '^@@FAKE cargo install ' "$tmp/t1.txt" | command grep -v -- '--list' | command grep -F -- "$crate" | head -n 1 | cut -d: -f1 || true)"
+    [[ -n "$m" ]] || fail "case 1 (n): no fake cargo install marker for $crate on the terminal"
+    p="$(head -n "$((m - 1))" "$tmp/t1.txt" | command grep -i '^[^@].*cargo' | command grep -ciF -- "$crate" || true)"
+    [[ "$p" -ge 1 ]] || fail "case 1 (n): no progress line naming $crate and cargo before its cargo install (marker at line $m)"
+}
+for crate in autotiling-rs i3wsr persway; do
+    want_progress "$crate"
+done
+
+# Case 2: y on a terminal -- gcalcli is installed and the OAuth warning prints.
+: >"$calls"
+run_tty y "$tmp/t2" || fail "case 2: the terminal harness failed"
+tr -d '\r' <"$tmp/t2" >"$tmp/t2.txt"
+command grep -q '^@@TIMEOUT' "$tmp/t2.txt" && fail "case 2: the module waited on input for 20s"
+command grep -qxF 'uv tool install --force gcalcli==4.5.1' "$calls" || fail "case 2 (y): uv tool install --force gcalcli==4.5.1 was not logged (log: $(tr '\n' ';' <"$calls"))"
+command grep -q 'not authorized' "$tmp/t2.txt" || fail "case 2 (y): the OAuth warning did not print"
+
+# Case 3: stdin /dev/null -- no question, no gcalcli install, one warn line.
+: >"$calls"
+timeout 20 "${ISO[@]}" /usr/bin/bash "$module" </dev/null >"$tmp/t3.txt" 2>&1 || true
+command grep -q 'uv tool install.*gcalcli' "$calls" && fail "case 3 (no terminal): gcalcli was installed"
+n="$(command grep -i '\[warn\]' "$tmp/t3.txt" | command grep -ci 'calendar\|reminder' || true)"
+[[ "$n" == 1 ]] || fail "case 3 (no terminal): expected one warn line about the calendar reminders, found $n"
+command grep -i '\[warn\]' "$tmp/t3.txt" | command grep -i 'calendar\|reminder' | command grep -qi 'run\|set up\|setup' || fail "case 3 (no terminal): the warn line does not name how to set the reminders up"
+
+# Case 4: stdin /dev/null with the fake cargo listing the three installs
+# (autotiling-rs is a git install whose crate version 0.2.0 is not its tag) --
+# no "cargo install" line (the --list query is not one) is logged.
+cat >"$cargo_list" <<LIST
+autotiling-rs v0.2.0 (https://github.com/ammgws/autotiling-rs?tag=v0.2.1#0123456789abcdef0123456789abcdef01234567):
+    autotiling-rs
+i3wsr v3.1.2:
+    i3wsr
+persway v0.6.2:
+    persway
+LIST
+: >"$calls"
+timeout 20 "${ISO[@]}" /usr/bin/bash "$module" </dev/null >"$tmp/t4.txt" 2>&1 || true
+command grep '^cargo install ' "$calls" | command grep -qv -- '--list' && fail "case 4 (listed installs): cargo install ran again (log: $(tr '\n' ';' <"$calls"))"
+# Each listed helper is reported once as already installed.
+for crate in autotiling-rs i3wsr persway; do
+    n="$(command grep -i 'already installed' "$tmp/t4.txt" | command grep -ciF -- "$crate" || true)"
+    [[ "$n" == 1 ]] || fail "case 4 (listed installs): expected one 'already installed' line naming $crate, found $n"
+done
+
+echo "setup-sway asks about the Google Calendar reminders before its first package call, installs gcalcli only on y, and warns once without a terminal; it installs cargo and the three pinned helpers on every run, none again when listed"
+echo "PASS"

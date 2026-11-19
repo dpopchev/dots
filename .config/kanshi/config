@@ -1,0 +1,5 @@
+# ~/.config/kanshi/config -- tracked in the dots repository.
+# One profile per set of screens, written by ~/.config/sway/scripts/displays.sh
+# save ($mod+p, after arranging in wdisplays); kanshi applies the one matching
+# the screens connected whenever a screen comes or goes.
+include ~/.config/kanshi/profiles/*

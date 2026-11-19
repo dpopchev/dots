@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Check that mounts.sh status keeps printing after one pass fails; runs it 8s on fakes only, prints the line count, then PASS or FAIL, exit 1 on FAIL.
+#
+# The failure is injected through holders (ps fails once, as when a holder
+# exits between fuser and ps), since a failing lsblk or disk_io runs in a
+# process substitution and never reaches the loop body. The stick, its
+# holders and its /sys/block entry are all fakes: unshare -rm binds a scratch
+# dir over /sys/block, so no real mount or device is read or touched.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/mounts.sh}"
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -r "$script" ]] || fail "no readable mounts.sh at $script"
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/mounts-check.XXXXXX")"
+cleanup() {
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fake() {
+    printf '#!/usr/bin/env bash\n%s\n' "$2" >"$tmp/bin/$1"
+    chmod +x "$tmp/bin/$1"
+}
+
+mkdir -p "$tmp/bin" "$tmp/sys/sdz"
+echo "100 0 200 0 0 0 0 0 0 0 0" >"$tmp/sys/sdz/stat"
+echo "0 0" >"$tmp/sys/sdz/inflight"
+
+# A fake lsblk answering as lsblk 2.41 does: lsblk -J prints children[] only
+# when NAME or --tree is in the output (lsblk(8)), else a flat list. Takes the
+# disk JSON without its closing brace and the partition JSON.
+fake_lsblk() {
+    fake lsblk "tree=
+for a in \"\$@\"; do
+    [[ \"\$a\" == --tree* || \",\${a^^},\" == *,NAME,* ]] && tree=1
+done
+if [[ -n \"\$tree\" ]]; then
+    echo '{\"blockdevices\":[$1,\"children\":[$2]}]}'
+else
+    echo '{\"blockdevices\":[$1},$2]}'
+fi"
+}
+
+# Self-test of the fake just installed: flat without NAME or --tree, a tree with it.
+fake_flat_ok() {
+    local flat tree
+    flat="$("$tmp/bin/lsblk" -J -p -o PATH,TYPE)"
+    tree="$("$tmp/bin/lsblk" -J --tree -p -o PATH,TYPE)"
+    jq -e '[.blockdevices[] | has("children")] | any | not' <<<"$flat" >/dev/null 2>&1 &&
+        jq -e '.blockdevices[0].children | length > 0' <<<"$tree" >/dev/null 2>&1
+}
+
+# One mounted hotplug stick under the MEDIA dir of mounts.sh, nothing else.
+disk1='{"path":"/dev/sdz","label":null,"fstype":null,"size":"8G","mountpoint":null,"hotplug":true,"rm":true,"type":"disk"'
+part1='{"path":"/dev/sdz1","label":"STICK","fstype":"vfat","size":"8G","mountpoint":"/run/media/'"$USER"'/STICK","hotplug":true,"rm":true,"type":"part"}'
+disk3='{"path":"/dev/sdy","label":null,"fstype":null,"size":"8G","mountpoint":null,"hotplug":true,"rm":true,"type":"disk"'
+part3='{"path":"/dev/sdy1","label":"Ventoy","fstype":"exfat","size":"8G","mountpoint":"/run/media/'"$USER"'/Ventoy","hotplug":true,"rm":true,"type":"part"}'
+fake_lsblk "$disk3" "$part3"
+fake_flat_ok || fail "fakes: case 3 nests always"
+fake_lsblk "$disk1" "$part1"
+fake_flat_ok || fail "fakes: case 1 nests always"
+echo "fakes: by-arguments"
+fake findmnt 'echo "{\"filesystems\":[]}"'
+fake gio 'exit 0'
+fake df 'printf "Avail\n 7.5G\n"'
+fake fuser 'echo " 4242"'
+# Fails on its first call only: the holder is gone by the time ps looks.
+fake ps "n=\$(( \$(cat '$tmp/ps.calls' 2>/dev/null || echo 0) + 1 ))
+echo \"\$n\" >'$tmp/ps.calls'
+(( n > 1 )) || exit 1
+echo 'cp 4242'"
+
+# shellcheck disable=SC2016 # $1 and $2 expand in the inner bash
+timeout 8 env PATH="$tmp/bin:$PATH" unshare -rm bash -c \
+    'mount --bind "$1" /sys/block && exec bash "$2" status' _ "$tmp/sys" "$script" \
+    >"$tmp/out" 2>"$tmp/err" || true
+
+calls="$(cat "$tmp/ps.calls" 2>/dev/null || echo 0)"
+((calls > 0)) || fail "the injected ps failure never ran: $(tail -3 "$tmp/err")"
+
+lines="$(grep -c '^{' "$tmp/out" || true)"
+echo "$lines status lines after the failed pass (ps called $calls times)"
+((lines > 0)) || fail "mounts.sh status stopped at the failed pass: $(tail -3 "$tmp/err")"
+
+# Case 2: ps works; the disk's /sys/block entry goes away after the first
+# JSON line, as when the stick is pulled mid-pass.
+fake ps "echo 'cp 4242'"
+: >"$tmp/out2"
+# shellcheck disable=SC2016 # $1 and $2 expand in the inner bash
+timeout 12 env PATH="$tmp/bin:$PATH" unshare -rm bash -c \
+    'mount --bind "$1" /sys/block && exec bash "$2" status' _ "$tmp/sys" "$script" \
+    >"$tmp/out2" 2>"$tmp/err2" &
+pid=$!
+
+for _ in $(seq 40); do
+    grep -q '^{' "$tmp/out2" && break
+    sleep 0.1
+done
+grep -q '^{' "$tmp/out2" || fail "no status line before the /sys/block entry went away: $(tail -3 "$tmp/err2")"
+rm -rf "$tmp/sys/sdz"
+before="$(grep -c '^{' "$tmp/out2" || true)"
+sleep 5
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+
+total="$(grep -c '^{' "$tmp/out2" || true)"
+vanished=$((total - before))
+echo "vanished: $vanished status lines after the /sys/block entry went away"
+((vanished > 0)) || fail "mounts.sh status stopped when /sys/block/sdz went away: $(tail -3 "$tmp/err2")"
+
+# Case 3: a stick being written to shows busy. lsblk -J prints children[]
+# only when NAME or --tree is in the output (lsblk(8)), so for the columns of
+# mounts.sh it prints a flat list: the mounted partition is a top-level device
+# and the jq hands its path as the disk. The fake answers as lsblk 2.41 does,
+# flat or as a tree by its arguments; /sys/block holds the disk only, and its
+# written sectors grow every 0.2s, as during a copy.
+fake_lsblk "$disk3" "$part3"
+mkdir -p "$tmp/sys3/sdy"
+echo "0 0" >"$tmp/sys3/sdy/inflight"
+echo "100 0 200 0 0 0 0 0 0 0 0" >"$tmp/sys3/sdy/stat"
+(
+    for i in $(seq 50); do
+        echo "100 0 200 0 $i 0 $((i * 2048)) 0 0 0 0" >"$tmp/sys3/stat.new"
+        mv "$tmp/sys3/stat.new" "$tmp/sys3/sdy/stat"
+        sleep 0.2
+    done
+) &
+writer=$!
+# shellcheck disable=SC2016 # $1 and $2 expand in the inner bash
+timeout 7 env PATH="$tmp/bin:$PATH" unshare -rm bash -c \
+    'mount --bind "$1" /sys/block && exec bash "$2" status' _ "$tmp/sys3" "$script" \
+    >"$tmp/out3" 2>"$tmp/err3" || true
+kill "$writer" 2>/dev/null || true
+wait "$writer" 2>/dev/null || true
+
+busy="$(grep -c '"class":"busy"' "$tmp/out3" || true)"
+echo "busy: $busy busy status lines while the stick's disk was written to"
+((busy > 0)) || fail "mounts.sh never showed the stick busy ($(grep -c '^{' "$tmp/out3" || true) status lines): $(tail -3 "$tmp/err3")"
+
+# Case 4: a stick still flushing shows flushing. The marker is a file named
+# for the disk under $XDG_RUNTIME_DIR/mounts-flushing; the case 3 fakes and a
+# scratch runtime dir stand in for the stick and the session, so the real
+# runtime dir is never read.
+mkdir -p "$tmp/run4/mounts-flushing"
+: >"$tmp/run4/mounts-flushing/sdy"
+# shellcheck disable=SC2016 # $1 and $2 expand in the inner bash
+timeout 5 env PATH="$tmp/bin:$PATH" XDG_RUNTIME_DIR="$tmp/run4" unshare -rm bash -c \
+    'mount --bind "$1" /sys/block && exec bash "$2" status' _ "$tmp/sys3" "$script" \
+    >"$tmp/out4" 2>"$tmp/err4" || true
+
+flushing="$(grep -c '"class":"flushing"' "$tmp/out4" || true)"
+echo "flushing: $flushing flushing status lines"
+((flushing > 0)) || fail "mounts.sh never showed the stick flushing ($(grep -c '^{' "$tmp/out4" || true) status lines): $(tail -3 "$tmp/err4")"
+echo "PASS"

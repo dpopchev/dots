@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Check that sway starts i3wsr and that it names workspace 1 by its window in a headless sway; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+config="${1:-$HOME/.config/sway/config}"
+bin="$HOME/.local/bin/i3wsr"
+tmp="$(mktemp -d)"
+sock=""
+pid=""
+pids=()
+
+cleanup() {
+    # Only the processes started here are ended, by pid; the live session is never addressed.
+    local p
+    for p in "${pids[@]}"; do
+        kill "$p" 2>/dev/null || true
+    done
+    if [[ -n "$sock" && -S "$sock" ]]; then
+        swaymsg -s "$sock" exit >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$pid" ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    for p in "${pids[@]}"; do
+        wait "$p" 2>/dev/null || true
+    done
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+for cmd in sway swaymsg jq foot timeout; do
+    command -v "$cmd" >/dev/null || fail "setup: $cmd is not installed"
+done
+[[ -r "$config" ]] || fail "setup: no readable sway config at $config"
+
+# (1) The config must exec i3wsr.
+line="$(command grep -E '^[[:space:]]*exec(_always)?[[:space:]].*i3wsr' "$config" | head -1 || true)"
+[[ -n "$line" ]] || fail "config: no exec line running i3wsr in $config"
+[[ -x "$bin" ]] || fail "setup: $bin is missing, run: dots setup-sway"
+
+# The command of the line, with ~ and $HOME expanded and no sway flags.
+cmd="${line#"${line%%[![:space:]]*}"}"
+cmd="${cmd#exec_always }"
+cmd="${cmd#exec }"
+cmd="${cmd#--no-startup-id }"
+cmd="${cmd//\~/$HOME}"
+
+# (2) Nested headless sway, no config at all: nothing of the session starts.
+echo "# wsname-check" >"$tmp/sway.conf"
+mkdir -p "$tmp/run"
+chmod 700 "$tmp/run"
+
+env -u WAYLAND_DISPLAY -u SWAYSOCK -u DISPLAY -u I3SOCK XDG_RUNTIME_DIR="$tmp/run" \
+    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    sway -c "$tmp/sway.conf" >"$tmp/sway.log" 2>&1 &
+pid=$!
+sock="$tmp/run/sway-ipc.$(id -u).$pid.sock"
+
+wait_for() {
+    local i
+    for i in $(seq 50); do
+        if eval "$1"; then return 0; fi
+        sleep 0.2
+    done
+    return 1
+}
+
+wait_for '[[ -S "$sock" ]]' || fail "setup: the headless sway did not start: $(tail -1 "$tmp/sway.log")"
+display="$(find "$tmp/run" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' -printf '%f\n' | head -1)"
+[[ -n "$display" ]] || fail "setup: the headless sway named no Wayland display"
+
+# i3wsr sees the nested socket only; the exec keeps the pid that of i3wsr itself.
+(
+    env -u DISPLAY -u I3SOCK SWAYSOCK="$sock" WAYLAND_DISPLAY="$display" XDG_RUNTIME_DIR="$tmp/run" \
+        bash -c "exec $cmd" >"$tmp/ws.log" 2>&1
+) &
+pids+=($!)
+sleep 1
+kill -0 "${pids[0]}" 2>/dev/null || fail "setup: i3wsr exited: $(tail -1 "$tmp/ws.log")"
+
+env -u DISPLAY WAYLAND_DISPLAY="$display" XDG_RUNTIME_DIR="$tmp/run" \
+    foot -e sleep 120 >"$tmp/foot.log" 2>&1 &
+pids+=($!)
+
+ws1() {
+    swaymsg -s "$sock" -t get_workspaces | jq -r '[.[] | select(.num == 1)][0].name // empty'
+}
+wait_for '[[ "$(ws1)" == 1*foot* ]]' || true
+
+name="$(ws1)"
+[[ -n "$name" ]] || fail "names: workspace 1 does not exist in the nested sway: $(tail -1 "$tmp/foot.log")"
+[[ "$name" == 1* ]] || fail "names: workspace 1 is named '$name', want it to start with 1"
+[[ "$name" == *foot* ]] || fail "names: workspace 1 is named '$name', want the client name foot in it: $(tail -1 "$tmp/ws.log")"
+
+# The numbered binding still reaches the renamed workspace.
+timeout 5 swaymsg -s "$sock" workspace number 1 >/dev/null || fail "focus: workspace number 1 failed"
+focused="$(swaymsg -s "$sock" -t get_workspaces | jq -r '[.[] | select(.focused)][0] | "\(.num) \(.name)"')"
+if [[ "$focused" == "1 $name" ]]; then
+    echo "names: workspace 1 is '$name' and workspace number 1 focuses it"
+    echo "PASS"
+else
+    fail "focus: workspace number 1 focused '$focused', want '1 $name'"
+fi

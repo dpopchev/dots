@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Check that power-profile.sh shows the drawer's profile icon and cycles the profile through a fake busctl, and that waybar wires custom/power-profile after group/system; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/power-profile.sh}"
+config="${2:-$HOME/.config/waybar/config.jsonc}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+# A fake busctl first on PATH: get-property answers the profile held in a file, set-property is only recorded.
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/busctl" <<'FAKE'
+#!/usr/bin/env bash
+case " $* " in
+*" get-property "*) printf 's "%s"\n' "$(cat "$FAKE_PROFILE")" ;;
+*" set-property "*) printf '%s\n' "$*" >>"$FAKE_LOG" ;;
+esac
+FAKE
+chmod +x "$tmp/bin/busctl"
+# A fake pkill beside it: it only records its arguments, so next never signals the live waybar.
+cat >"$tmp/bin/pkill" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_PKILL_LOG"
+FAKE
+chmod +x "$tmp/bin/pkill"
+export PATH="$tmp/bin:$PATH"
+export FAKE_PROFILE="$tmp/profile"
+export FAKE_LOG="$tmp/calls"
+export FAKE_PKILL_LOG="$tmp/pkill-calls"
+export USER="${USER:-$(id -un)}"
+: >"$FAKE_PKILL_LOG"
+
+# Self-test of the fake, so no case below passes on a fake that does nothing.
+echo "balanced" >"$FAKE_PROFILE"
+: >"$FAKE_LOG"
+[[ "$(command -v busctl)" == "$tmp/bin/busctl" ]] || fail "the fake busctl is not first on PATH"
+[[ "$(busctl --system get-property x y z ActiveProfile)" == 's "balanced"' ]] || fail "the fake busctl does not answer get-property"
+busctl --system set-property x y z ActiveProfile s performance
+[[ "$(cat "$FAKE_LOG")" == "--system set-property x y z ActiveProfile s performance" ]] || fail "the fake busctl does not record set-property"
+: >"$FAKE_LOG"
+[[ "$(command -v pkill)" == "$tmp/bin/pkill" ]] || fail "the fake pkill is not first on PATH"
+pkill -RTMIN+11 -xu probe waybar
+[[ "$(cat "$FAKE_PKILL_LOG")" == "-RTMIN+11 -xu probe waybar" ]] || fail "the fake pkill does not record its arguments"
+: >"$FAKE_PKILL_LOG"
+echo "fakes: busctl pkill"
+
+# The bar lists the module right after group/system, clicking runs next; full-line // comments are dropped.
+[[ -r "$config" ]] || fail "no readable waybar config at $config"
+problem="$(
+    python3 -I -c '
+import json, re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(l for l in text.splitlines() if not re.match(r"\s*//", l))
+cfg = json.loads(text)
+if isinstance(cfg, list):
+    cfg = cfg[0]
+right = cfg.get("modules-right") or []
+if "custom/power-profile" not in right:
+    print("PROBLEM modules-right does not list custom/power-profile")
+elif "group/system" not in right or right.index("custom/power-profile") != right.index("group/system") + 1:
+    print("PROBLEM custom/power-profile is not directly after group/system: " + repr(right))
+else:
+    mod = cfg.get("custom/power-profile")
+    if not isinstance(mod, dict):
+        print("PROBLEM custom/power-profile is not defined")
+    elif "power-profile.sh" not in str(mod.get("on-click", "")) or "next" not in str(mod.get("on-click", "")).split():
+        print("PROBLEM custom/power-profile on-click does not run power-profile.sh next")
+' "$config"
+)" || fail "waybar config at $config is not readable JSON"
+[[ -z "$problem" ]] || fail "${problem#PROBLEM }"
+
+[[ -x "$script" ]] || fail "no executable power-profile script at $script"
+
+# status: "<profile>|<want>", want is the icon code point, or "empty".
+cases=(
+    "power-saver|f06c"
+    "performance|f135"
+    "balanced|empty"
+)
+for entry in "${cases[@]}"; do
+    profile="${entry%%|*}"
+    want="${entry##*|}"
+    echo "$profile" >"$FAKE_PROFILE"
+    out="$(timeout 5 "$script" status 2>"$tmp/err" | head -n 1)" || true
+    [[ -n "$out" ]] || fail "status printed nothing for $profile: $(tail -1 "$tmp/err")"
+    got="$(
+        printf '%s' "$out" | python3 -I -c '
+import json, sys
+
+text = json.loads(sys.stdin.read()).get("text", "")
+print("empty" if text == "" else "".join("%x" % ord(c) for c in text if ord(c) > 0x7f))
+'
+    )" || fail "status is not waybar JSON for $profile: $out"
+    if [[ "$want" == "empty" ]]; then
+        [[ "$got" == "empty" ]] || fail "status text for $profile is not empty (out: $out)"
+    else
+        [[ "$got" == *"$want"* ]] || fail "status text for $profile lacks icon $want (out: $out)"
+    fi
+done
+
+# next: the drawer's order power-saver -> balanced -> performance -> power-saver.
+for pair in "power-saver balanced" "balanced performance" "performance power-saver"; do
+    set -- $pair
+    echo "$1" >"$FAKE_PROFILE"
+    : >"$FAKE_LOG"
+    : >"$FAKE_PKILL_LOG"
+    timeout 5 "$script" next >"$tmp/next.log" 2>&1 || true
+    want="--system set-property org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles org.freedesktop.UPower.PowerProfiles ActiveProfile s $2"
+    grep -qxF -- "$want" "$FAKE_LOG" || fail "next from $1 did not set $2 (recorded: $(tr '\n' ';' <"$FAKE_LOG"))"
+    grep -qxF -- "-RTMIN+11 -xu $USER waybar" "$FAKE_PKILL_LOG" || fail "next from $1 did not signal waybar through pkill (recorded: $(tr '\n' ';' <"$FAKE_PKILL_LOG"))"
+done
+
+echo "status shows the drawer icons, next cycles the profile, custom/power-profile follows group/system"
+echo "PASS"

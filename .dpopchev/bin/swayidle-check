@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Check that a headless sway spawns swayidle from a drop-in; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+dropin="${1:-$HOME/.config/sway/config.d/90-swayidle.conf}"
+tmp="$(mktemp -d)"
+sock=""
+pid=""
+idle=""
+
+cleanup() {
+    # Only the swayidle and the headless sway started here are ended; the live session is never addressed.
+    if [[ -n "$idle" ]]; then
+        kill "$idle" 2>/dev/null || true
+    fi
+    if [[ -n "$sock" && -S "$sock" ]]; then
+        swaymsg -s "$sock" exit >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$pid" ]]; then
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+die() {
+    echo "setup: $*"
+    echo "FAIL"
+    exit 1
+}
+
+for cmd in sway swaymsg swayidle; do
+    command -v "$cmd" >/dev/null || die "$cmd is not installed"
+done
+[[ -r "$dropin" ]] || die "no drop-in at $dropin"
+
+echo "include $dropin" >"$tmp/sway.conf"
+
+env -u WAYLAND_DISPLAY -u SWAYSOCK -u DISPLAY -u I3SOCK \
+    WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1 \
+    sway -c "$tmp/sway.conf" >"$tmp/sway.log" 2>&1 &
+pid=$!
+sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sway-ipc.$(id -u).$pid.sock"
+
+# A swayidle whose environment names this headless socket, never one of the live session.
+find_idle() {
+    local p
+    for p in $(pgrep -x -u "$(id -u)" swayidle || true); do
+        if tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qxF "SWAYSOCK=$sock"; then
+            echo "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+for _ in $(seq 25); do
+    idle="$(find_idle || true)"
+    [[ -n "$idle" ]] && break
+    sleep 0.2
+done
+
+if [[ -n "$idle" ]]; then
+    echo "swayidle: $(tr '\0' ' ' <"/proc/$idle/cmdline")"
+    echo "PASS"
+else
+    echo "no swayidle: $(grep 'sh:' "$tmp/sway.log" | tail -1 || true)"
+    echo "FAIL"
+    exit 1
+fi

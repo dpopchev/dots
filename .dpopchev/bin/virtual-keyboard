@@ -1,0 +1,238 @@
+#!/usr/bin/python3 -I
+"""Press keys on a wlroots compositor through zwp_virtual_keyboard_v1, for the headless key checks.
+
+Usage: virtual-keyboard [--dry-run] TOKEN...
+  gN   lock layout group N (0 us, 1 bg)
+  +K   press K        -K  release K        tK  tap K        sX  sleep X seconds
+  K is one of META H R M Q ENTER TAB ESC KEYBOARD.
+A virtual keyboard's keys do not update the modifier state, so Mod4 and the group
+are sent through the modifiers request. --dry-run prints the requests instead:
+  key <evdev code> <state>    modifiers <depressed> 0 0 <group>
+"""
+
+import ctypes as C
+import os
+import sys
+import time
+from dataclasses import dataclass
+
+KEYS = {"META": 125, "H": 35, "R": 19, "M": 50, "Q": 16, "ENTER": 28, "TAB": 15, "ESC": 1, "KEYBOARD": 374}
+MOD4 = 1 << 6
+LAYOUTS = b"us,bg"
+
+
+@dataclass(frozen=True)
+class Key:
+    code: int
+    pressed: bool
+
+
+@dataclass(frozen=True)
+class Modifiers:
+    depressed: int
+    group: int
+
+
+@dataclass(frozen=True)
+class Sleep:
+    seconds: float
+
+
+Request = Key | Modifiers | Sleep
+
+
+class TokenError(ValueError):
+    """A token the keyboard cannot press."""
+
+
+def key_code(name: str) -> int:
+    if name not in KEYS:
+        raise TokenError(f"unknown key {name!r}: one of {' '.join(KEYS)}")
+    return KEYS[name]
+
+
+def plan(tokens: list[str]) -> tuple[Request, ...]:
+    """Translate tokens into protocol requests, carrying Mod4 and the group across them."""
+    mods, group, out = 0, 0, []
+    for tok in tokens:
+        op, arg = tok[:1], tok[1:]
+        if op == "g" and arg.isdigit():
+            group = int(arg)
+            out.append(Modifiers(mods, group))
+        elif op in "+-t" and op and arg:
+            code = key_code(arg)
+            for pressed in {"+": (True,), "-": (False,), "t": (True, False)}[op]:
+                out.append(Key(code, pressed))
+                if arg == "META":
+                    mods = MOD4 if pressed else 0
+                    out.append(Modifiers(mods, group))
+        elif op == "s":
+            try:
+                out.append(Sleep(float(arg)))
+            except ValueError:
+                raise TokenError(f"bad sleep {tok!r}: s<seconds>") from None
+        else:
+            raise TokenError(f"bad token {tok!r}: gN, +K, -K, tK or sX")
+    return tuple(out)
+
+
+def describe(request: Request) -> str | None:
+    match request:
+        case Key(code, pressed):
+            return f"key {code} {int(pressed)}"
+        case Modifiers(depressed, group):
+            return f"modifiers {depressed} 0 0 {group}"
+        case Sleep():
+            return None
+
+
+# --- the Wayland shell: libwayland-client and libxkbcommon through ctypes ---
+
+
+class Interface(C.Structure):
+    pass
+
+
+class Message(C.Structure):
+    _fields_ = [("name", C.c_char_p), ("signature", C.c_char_p), ("types", C.POINTER(C.POINTER(Interface)))]
+
+
+Interface._fields_ = [
+    ("name", C.c_char_p),
+    ("version", C.c_int),
+    ("method_count", C.c_int),
+    ("methods", C.POINTER(Message)),
+    ("event_count", C.c_int),
+    ("events", C.POINTER(Message)),
+]
+
+_alive: list[object] = []  # ctypes arrays the interfaces point into
+
+
+def messages(*specs):
+    arr = (Message * len(specs))()
+    for i, (name, sig, types) in enumerate(specs):
+        t = (C.POINTER(Interface) * max(len(types), 1))(*[C.pointer(x) if x else None for x in types])
+        _alive.append(t)
+        arr[i] = Message(name.encode(), sig, t)
+    _alive.append(arr)
+    return arr
+
+
+class Keyboard:
+    """A connected virtual keyboard holding the us,bg keymap."""
+
+    def __init__(self, wc, display, vk):
+        self.wc, self.display, self.vk, self.t0 = wc, display, vk, time.monotonic()
+
+    def send(self, request: Request) -> None:
+        match request:
+            case Key(code, pressed):
+                ms = int((time.monotonic() - self.t0) * 1000)
+                self.marshal(1, C.c_uint32(ms), C.c_uint32(code), C.c_uint32(int(pressed)))
+                time.sleep(0.05)
+            case Modifiers(depressed, group):
+                self.marshal(2, C.c_uint32(depressed), C.c_uint32(0), C.c_uint32(0), C.c_uint32(group))
+            case Sleep(seconds):
+                time.sleep(seconds)
+
+    def marshal(self, opcode, *args):
+        _marshal(self.wc, self.vk, opcode, None, *args)
+        self.wc.wl_display_roundtrip(self.display)
+
+
+def _marshal(wc, proxy, opcode, iface, *args):
+    version = wc.wl_proxy_get_version(proxy)
+    return wc.wl_proxy_marshal_flags(C.c_void_p(proxy), C.c_uint32(opcode), iface, C.c_uint32(version),
+                                     C.c_uint32(0), *args)
+
+
+def keymap_text() -> bytes:
+    class Names(C.Structure):
+        _fields_ = [(f, C.c_char_p) for f in ("rules", "model", "layout", "variant", "options")]
+
+    xkb = C.CDLL("libxkbcommon.so.0")
+    xkb.xkb_context_new.restype = C.c_void_p
+    xkb.xkb_keymap_new_from_names.restype = C.c_void_p
+    xkb.xkb_keymap_new_from_names.argtypes = [C.c_void_p, C.c_void_p, C.c_int]
+    xkb.xkb_keymap_get_as_string.restype = C.c_char_p
+    xkb.xkb_keymap_get_as_string.argtypes = [C.c_void_p, C.c_int]
+    keymap = xkb.xkb_keymap_new_from_names(xkb.xkb_context_new(0), C.byref(Names(None, None, LAYOUTS, None, None)), 0)
+    if not keymap:
+        raise RuntimeError(f"xkb keymap {LAYOUTS.decode()} did not compile")
+    return xkb.xkb_keymap_get_as_string(keymap, 1)
+
+
+def connect() -> Keyboard:
+    """Bind a virtual keyboard on WAYLAND_DISPLAY and upload the keymap."""
+    wc = C.CDLL("libwayland-client.so.0")
+    wc.wl_display_connect.restype = C.c_void_p
+    wc.wl_display_connect.argtypes = [C.c_char_p]
+    wc.wl_proxy_marshal_flags.restype = C.c_void_p
+    wc.wl_proxy_get_version.restype = C.c_uint32
+    wc.wl_proxy_get_version.argtypes = [C.c_void_p]
+    wc.wl_proxy_add_listener.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p]
+    wc.wl_display_roundtrip.argtypes = [C.c_void_p]
+
+    registry_iface = Interface.in_dll(wc, "wl_registry_interface")
+    seat_iface = Interface.in_dll(wc, "wl_seat_interface")
+    vk_iface = Interface(b"zwp_virtual_keyboard_v1", 1, 4, messages(
+        ("keymap", b"uhu", [None] * 3), ("key", b"uuu", [None] * 3),
+        ("modifiers", b"uuuu", [None] * 4), ("destroy", b"", [])), 0, None)
+    mgr_iface = Interface(b"zwp_virtual_keyboard_manager_v1", 1, 1, messages(
+        ("create_virtual_keyboard", b"on", [seat_iface, vk_iface])), 0, None)
+    _alive.extend([vk_iface, mgr_iface])
+
+    display = wc.wl_display_connect(None)
+    if not display:
+        raise RuntimeError(f"no Wayland display at WAYLAND_DISPLAY={os.environ.get('WAYLAND_DISPLAY')}")
+    found: dict[bytes, int] = {}
+    on_global = C.CFUNCTYPE(None, C.c_void_p, C.c_void_p, C.c_uint32, C.c_char_p, C.c_uint32)(
+        lambda _d, _r, name, iface, _v: found.__setitem__(iface, name))
+    on_remove = C.CFUNCTYPE(None, C.c_void_p, C.c_void_p, C.c_uint32)(lambda *_: None)
+    listener = (C.c_void_p * 2)(C.cast(on_global, C.c_void_p), C.cast(on_remove, C.c_void_p))
+    _alive.extend([on_global, on_remove, listener])
+
+    registry = _marshal(wc, display, 1, C.byref(registry_iface), None)
+    wc.wl_proxy_add_listener(registry, listener, None)
+    wc.wl_display_roundtrip(display)
+    if mgr_iface.name not in found:
+        raise RuntimeError("the compositor offers no zwp_virtual_keyboard_manager_v1")
+    seat = _marshal(wc, registry, 0, C.byref(seat_iface), C.c_uint32(found[b"wl_seat"]), seat_iface.name,
+                    C.c_uint32(1), None)
+    mgr = _marshal(wc, registry, 0, C.byref(mgr_iface), C.c_uint32(found[mgr_iface.name]), mgr_iface.name,
+                   C.c_uint32(1), None)
+    vk = _marshal(wc, mgr, 0, C.byref(vk_iface), C.c_void_p(seat), None)
+
+    text = keymap_text() + b"\0"
+    fd = os.memfd_create("virtual-keyboard-keymap")
+    os.write(fd, text)
+    keyboard = Keyboard(wc, display, vk)
+    keyboard.marshal(0, C.c_uint32(1), C.c_int(fd), C.c_uint32(len(text)))
+    time.sleep(0.3)  # the compositor applies the keymap before the first key
+    return keyboard
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if argv else 2
+    dry = argv[0] == "--dry-run"
+    try:
+        requests = plan(argv[1:] if dry else argv)
+    except TokenError as err:
+        print(f"virtual-keyboard: {err}", file=sys.stderr)
+        return 2
+    if dry:
+        for line in filter(None, map(describe, requests)):
+            print(line)
+        return 0
+    keyboard = connect()
+    for request in requests:
+        keyboard.send(request)
+    time.sleep(0.3)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

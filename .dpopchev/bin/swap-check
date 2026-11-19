@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Check that swap.sh shows a swap alert only while swap use or memory pressure is high and that the waybar config wires custom/swap#alert; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+script="${SWAP_SCRIPT:-$HOME/.config/sway/scripts/swap.sh}"
+config="${1:-$HOME/.config/waybar/config.jsonc}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -x "$script" ]] || fail "no executable swap script at $script"
+[[ -r "$config" ]] || fail "no readable waybar config at $config"
+
+export SWAP_MEMINFO="$tmp/meminfo"
+export SWAP_PSI="$tmp/pressure"
+export SWAP_TOP="echo hog 3145728"
+
+# case: "<SwapTotal kB> <SwapFree kB> <some avg10> <full avg10>|<want class>|<want text: empty, or a word it holds>"
+cases=(
+    "8000000 8000000 0.00 0.00|ok|"
+    "0 0 0.00 0.00|ok|"
+    "8000000 6400000 0.00 0.00|warning|20%"
+    "8000000 8000000 12.00 0.00|warning|hog"
+    "8000000 3200000 0.00 0.00|critical|60%"
+    "8000000 8000000 30.00 6.00|critical|hog"
+)
+
+for entry in "${cases[@]}"; do
+    IFS='|' read -r fake want_class want_text <<<"$entry"
+    read -r total free some full <<<"$fake"
+    printf 'MemTotal:       24000000 kB\nSwapTotal:      %s kB\nSwapFree:       %s kB\n' "$total" "$free" >"$SWAP_MEMINFO"
+    printf 'some avg10=%s avg60=0.00 avg300=0.00 total=1\nfull avg10=%s avg60=0.00 avg300=0.00 total=1\n' "$some" "$full" >"$SWAP_PSI"
+    out="$(timeout 5 "$script" 2>"$tmp/err" | head -n 1)" || true
+    [[ -n "$out" ]] || fail "swap script printed nothing for '$fake': $(tail -1 "$tmp/err")"
+    got="$(
+        printf '%s' "$out" | python3 -I -c '
+import json, sys
+
+d = json.loads(sys.stdin.read())
+print(d.get("class", "") + "|" + d.get("text", ""))
+'
+    )" || fail "swap output is not JSON for '$fake': $out"
+    got_class="${got%%|*}"
+    got_text="${got#*|}"
+    [[ "$got_class" == "$want_class" ]] || fail "'$fake' classed '$got_class', want '$want_class' (out: $out)"
+    if [[ -z "$want_text" ]]; then
+        [[ -z "$got_text" ]] || fail "'$fake' shows '$got_text', want it hidden"
+    else
+        [[ "$got_text" == *"$want_text"* ]] || fail "'$fake' shows '$got_text', want it to hold '$want_text'"
+    fi
+done
+
+# Full-line // comments are dropped, the rest is plain JSON; prints one problem line or nothing.
+problem="$(
+    python3 -I -c '
+import json, re, sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+text = "\n".join(l for l in text.splitlines() if not re.match(r"\s*//", l))
+cfg = json.loads(text)
+if isinstance(cfg, list):
+    cfg = cfg[0]
+right = cfg.get("modules-right", [])
+if "disk#alert" not in right or right[right.index("disk#alert") + 1:][:1] != ["custom/swap#alert"]:
+    print("PROBLEM custom/swap#alert does not follow disk#alert in modules-right")
+elif "scripts/swap.sh" not in str((cfg.get("custom/swap#alert") or {}).get("exec", "")):
+    print("PROBLEM custom/swap#alert does not exec scripts/swap.sh")
+' "$config"
+)" || fail "waybar config at $config is not readable JSON"
+[[ -z "$problem" ]] || fail "${problem#PROBLEM }"
+
+echo "six swap cases classed as wanted, custom/swap#alert follows disk#alert"
+echo "PASS"

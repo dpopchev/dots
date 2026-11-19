@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Check that cal-remind.sh pops up each gcalcli reminder line once and fails loudly without gcalcli; prints a detail line, then PASS or FAIL, exit 1 on FAIL.
+set -Eeuo pipefail
+
+script="${CAL_SCRIPT:-$HOME/.config/sway/scripts/cal-remind.sh}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -x "$script" ]] || fail "no executable reminder script at $script"
+
+mkdir -p "$tmp/bin" "$tmp/nogc" "$tmp/state"
+log="$tmp/notify.log"
+: >"$log"
+export CAL_FAKE_EVENTS="$tmp/events"
+export XDG_STATE_HOME="$tmp/state"
+
+# gcalcli remind --use-reminders MINUTES CMD: CMD split as gcalcli splits it, %s replaced by the events.
+cat >"$tmp/bin/gcalcli" <<'EOF'
+#!/usr/bin/env python3
+import os, shlex, sys
+args = sys.argv[1:]
+assert args[:2] == ["remind", "--use-reminders"], args
+cmd = shlex.split(args[3])
+message = open(os.environ["CAL_FAKE_EVENTS"]).read()
+os.execvp(cmd[0], [message if a == "%s" else a for a in cmd])
+EOF
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>%q\n' "$log" >"$tmp/bin/notify-send"
+cp "$tmp/bin/notify-send" "$tmp/nogc/notify-send"
+chmod +x "$tmp/bin/gcalcli" "$tmp/bin/notify-send" "$tmp/nogc/notify-send"
+
+run_check() {
+    PATH="$1:/usr/bin:/bin" "$script" check >"$tmp/out" 2>&1
+}
+
+printf '9:30am  Standup\n' >"$CAL_FAKE_EVENTS"
+run_check "$tmp/bin" || fail "check failed with one event: $(tail -1 "$tmp/out")"
+[[ "$(wc -l <"$log")" -eq 1 ]] || fail "one event popped $(wc -l <"$log") times, want 1"
+grep -qF '9:30am  Standup' "$log" || fail "the popup does not name 9:30am  Standup: $(cat "$log")"
+
+run_check "$tmp/bin" || fail "second check failed: $(tail -1 "$tmp/out")"
+[[ "$(wc -l <"$log")" -eq 1 ]] || fail "the same event popped again ($(wc -l <"$log") lines), want 1"
+
+printf '9:30am  Standup\n11:00am  Review\n' >"$CAL_FAKE_EVENTS"
+run_check "$tmp/bin" || fail "check failed with two events: $(tail -1 "$tmp/out")"
+[[ "$(wc -l <"$log")" -eq 2 ]] || fail "two events popped $(wc -l <"$log") lines in all, want 2"
+tail -1 "$log" | grep -qF 'Review' || fail "the second popup does not name Review: $(tail -1 "$log")"
+
+if run_check "$tmp/nogc"; then
+    fail "check passed without gcalcli on PATH"
+fi
+grep -q gcalcli "$tmp/out" || fail "check without gcalcli printed no line naming it: $(cat "$tmp/out")"
+
+echo "each reminder line popped once, a missing gcalcli fails loudly"
+echo "PASS"

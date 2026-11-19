@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+# Deployed by the dotfiles checkout: the config, its config.d overrides, the
+# help sheet, the scripts, and ~/.config/waybar.
+readonly SWAY_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/sway"
+readonly SWAY_CONFIG="${SWAY_DIR}/config"
+readonly -a SWAY_SCRIPTS=(
+    "${SWAY_DIR}/scripts/lock.sh"
+    "${SWAY_DIR}/scripts/scratch-pick.sh"
+    "${SWAY_DIR}/scripts/power-menu.sh"
+    "${SWAY_DIR}/scripts/battery-menu.sh"
+    "${SWAY_DIR}/scripts/sysinfo.sh"
+    "${SWAY_DIR}/scripts/mounts.sh"
+    "${SWAY_DIR}/scripts/snip.sh"
+    "${SWAY_DIR}/scripts/clip.sh"
+    "${SWAY_DIR}/scripts/kblayout.sh"
+    "${SWAY_DIR}/scripts/displays.sh"
+    "${SWAY_DIR}/scripts/swap.sh"
+    "${SWAY_DIR}/scripts/power-profile.sh"
+    "${SWAY_DIR}/scripts/cal-remind.sh"
+)
+readonly KANSHI_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/kanshi/config"
+readonly WAYBAR_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/waybar/config.jsonc"
+readonly I3WSR_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/i3wsr/config.toml"
+readonly BAR_FONT="Hack Nerd Font Propo"
+# Not in the distro either: gcalcli from PyPI as a uv tool, pinned to the
+# version whose remind command was reviewed; scripts/cal-remind.sh drives it.
+readonly GCALCLI="gcalcli==4.5.1"
+# Not in the distro: three Rust helpers built by cargo into ~/.local, each
+# pinned. autotiling-rs is not on crates.io, so it is a git tag (its crate
+# version is 0.2.0); i3wsr names the workspaces after their windows; persway
+# dims the unfocused windows (opacity only).
+readonly AUTOTILING_RS_GIT="https://github.com/ammgws/autotiling-rs"
+readonly AUTOTILING_RS_TAG="v0.2.1"
+readonly I3WSR_VERSION="3.1.2"
+readonly PERSWAY_VERSION="0.6.2"
+readonly GCALCLI_OAUTH="${XDG_DATA_HOME:-$HOME/.local/share}/gcalcli/oauth"
+# Dark GTK and Qt: color-scheme reaches libadwaita apps, Firefox and, through
+# the portal and environment.d, Qt6; plain GTK3 and GTK4 apps read
+# prefer-dark from their settings.ini.
+readonly -a DARK_THEME_FILES=(
+    "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/10-qt-theme.conf"
+    "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-3.0/settings.ini"
+    "${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/settings.ini"
+)
+
+# rofi is the launcher and window picker, swaybg the wallpaper. The lock:
+# swayidle runs it, grim takes the screenshot, ImageMagick blurs it, jq lists
+# the outputs, swaylock locks. gammastep is the night light. waybar is the bar
+# (Fedora's config.d/90-bar.conf starts it); its clicks open pavucontrol,
+# wpctl (wireplumber) and nm-connection-editor (network-manager-applet); the
+# battery menu writes the charge thresholds through pkexec (polkit). USB
+# sticks: udiskie mounts them through udisks2, scripts/mounts.sh opens them in
+# Thunar and lists what holds them open with fuser (psmisc). Network shares:
+# the kernel mounts NFS (nfs-utils) and SMB (cifs-utils); Thunar browses
+# smb:// through gvfs. swaync shows the notifications; dunst would compete for
+# the same D-Bus name; notify-send (libnotify) sends the calendar reminders
+# to it. The snip: grimshot takes it with grim and slurp,
+# wl-clipboard copies it, xdg-user-dir finds ~/Pictures, swappy annotates it.
+# cliphist keeps the clipboard history that wl-paste feeds it. uv installs
+# gcalcli. cargo builds the Rust helpers, autotiling-rs among them. kanshi applies the saved monitor
+# arrangements, wdisplays arranges.
+readonly -a SWAY_DEPS=(
+    sway
+    rofi
+    swaybg
+    gammastep
+    swayidle
+    swaylock
+    grim
+    "$(pkg_name ImageMagick pacman=imagemagick apt=imagemagick)"
+    jq
+    waybar
+    pavucontrol
+    wireplumber
+    "$(pkg_name network-manager-applet)"
+    polkit
+    udiskie
+    udisks2
+    "$(pkg_name Thunar pacman=thunar apt=thunar)"
+    psmisc
+    "$(pkg_name nfs-utils apt=nfs-common)"
+    cifs-utils
+    "$(pkg_name gvfs-smb apt=gvfs-backends)"
+    "$(pkg_name SwayNotificationCenter pacman=swaync apt=sway-notification-center)"
+    "$(pkg_name libnotify apt=libnotify-bin)"
+    grimshot
+    slurp
+    wl-clipboard
+    xdg-user-dirs
+    swappy
+    cliphist
+    uv
+    cargo
+    kanshi
+    wdisplays
+)
+
+# Install one pinned cargo helper into ~/.local unless the list shows it.
+# Args: the list line it must start with, a label, then the cargo install arguments.
+cargo_helper() {
+    local want="$1" label="$2"
+    shift 2
+    local listed
+    listed="$(cargo install --list --root "$HOME/.local" 2>/dev/null || true)"
+    if ! grep -qF -- "$want" <<<"$listed"; then
+        log_info "Building $label with cargo, this takes a few minutes..."
+        run_quiet cargo install --locked --root "$HOME/.local" "$@"
+        log_done "Installed $label (cargo)"
+    else
+        log_done "$label already installed"
+    fi
+}
+
+# Ask whether to set up the Google Calendar reminders; succeeds on a yes.
+# Only a terminal is asked: without one the answer is no, with a warning.
+ask_calendar() {
+    local answer=""
+    if [[ ! -t 0 ]]; then
+        log_warn "No terminal, skipping the Google Calendar reminders -- to set them up re-run: dots setup-sway"
+        return 1
+    fi
+    printf '%s' "Set up the Google Calendar reminders? They need a Google Cloud OAuth desktop client with the Calendar API on and a browser login (gcalcli init). [y/N] "
+    read -r answer || true
+    [[ "$answer" =~ ^[Yy] ]]
+}
+
+main() {
+    log_info "Starting sway setup..."
+
+    local want_calendar=0
+    if ask_calendar; then
+        want_calendar=1
+    fi
+
+    pkg_install "${SWAY_DEPS[@]}"
+    local cmd
+    for cmd in sway rofi swaybg gammastep swayidle swaylock grim magick jq waybar pavucontrol wpctl nm-connection-editor pkexec udiskie udisksctl thunar fuser swaync swaync-client notify-send setpriv grimshot slurp wl-copy xdg-user-dir swappy cliphist uv cargo kanshi kanshictl wdisplays; do
+        require_cmd "$cmd"
+    done
+    cargo_helper "autotiling-rs v0.2.0 (${AUTOTILING_RS_GIT}?tag=${AUTOTILING_RS_TAG}#" "autotiling-rs ${AUTOTILING_RS_TAG}" \
+        --git "$AUTOTILING_RS_GIT" --tag "$AUTOTILING_RS_TAG" autotiling-rs
+    cargo_helper "i3wsr v${I3WSR_VERSION}:" "i3wsr ${I3WSR_VERSION}" --version "$I3WSR_VERSION" i3wsr
+    cargo_helper "persway v${PERSWAY_VERSION}:" "persway ${PERSWAY_VERSION}" --version "$PERSWAY_VERSION" persway
+    # The Python autotiling (uv tool) is replaced by autotiling-rs.
+    if uv tool list 2>/dev/null | grep -q '^autotiling '; then
+        run_quiet uv tool uninstall autotiling
+        log_done "Removed the Python autotiling (uv tool)"
+    fi
+    if ((want_calendar)); then
+        if ! uv tool list 2>/dev/null | grep -qxF "gcalcli v${GCALCLI#*==}"; then
+            run_quiet uv tool install --force "$GCALCLI"
+            log_done "Installed $GCALCLI (uv tool)"
+        fi
+        if [[ ! -f "$GCALCLI_OAUTH" ]]; then
+            log_warn "gcalcli is not authorized, no calendar reminders -- create a Google Cloud OAuth desktop client with the Calendar API on, then run: gcalcli --client-id ID --client-secret SECRET init"
+        fi
+    fi
+    if command -v dunst >/dev/null; then
+        log_warn "dunst is installed and may take the notifications from swaync -- remove it: sudo dnf remove dunst"
+    fi
+
+    if ! fc-list : family 2>/dev/null | grep -qxF "$BAR_FONT"; then
+        log_warn "$BAR_FONT is not installed, the bar icons show as boxes -- run: dots setup-fonts"
+    fi
+
+    if [[ ! -f "$SWAY_CONFIG" ]]; then
+        log_warn "No $SWAY_CONFIG -- check out the dotfiles repository, then re-run this module."
+        log_done "sway setup complete!"
+        return 0
+    fi
+    log_done "Found deployed $SWAY_CONFIG"
+
+    local script
+    for script in "${SWAY_SCRIPTS[@]}"; do
+        if [[ ! -x "$script" ]]; then
+            log_fail "Script missing or not executable: $script"
+            exit 1
+        fi
+    done
+
+    if [[ ! -f "$KANSHI_CONFIG" ]]; then
+        log_warn "No $KANSHI_CONFIG -- monitor arrangements are not remembered."
+    fi
+
+    if [[ ! -f "$WAYBAR_CONFIG" ]]; then
+        log_warn "No $WAYBAR_CONFIG -- waybar falls back to Fedora's /etc/xdg/waybar."
+    fi
+
+    if [[ ! -f "$I3WSR_CONFIG" ]]; then
+        log_warn "No $I3WSR_CONFIG -- i3wsr names workspaces with no icons."
+    fi
+
+    if run_quiet gsettings set org.gnome.desktop.interface color-scheme prefer-dark; then
+        log_done "Set the dark color scheme"
+    else
+        log_warn "gsettings failed (no session bus?) -- re-run this module inside sway for dark apps."
+    fi
+    local theme_file
+    for theme_file in "${DARK_THEME_FILES[@]}"; do
+        if [[ ! -f "$theme_file" ]]; then
+            log_warn "No $theme_file -- some apps stay light."
+        fi
+    done
+
+    if ! run_quiet sway --validate --config "$SWAY_CONFIG"; then
+        log_fail "sway --validate rejected $SWAY_CONFIG"
+        exit 1
+    fi
+    log_done "Validated $SWAY_CONFIG"
+
+    if [[ -n "${SWAYSOCK:-}" ]]; then
+        # waybar re-reads its config and style on SIGUSR2.
+        if pkill -SIGUSR2 -xu "$USER" waybar; then
+            log_done "Reloaded the running waybar"
+        fi
+        # sway runs its exec lines only at login; start the night light, the
+        # automounter, kanshi, autotiling-rs, the per-window keyboard layout, the
+        # clipboard history and the notification daemon now.
+        if ! pgrep -xu "$USER" gammastep >/dev/null; then
+            run_quiet swaymsg exec gammastep
+            log_done "Started gammastep in the running sway"
+        fi
+        if ! pgrep -xu "$USER" udiskie >/dev/null; then
+            run_quiet swaymsg exec udiskie
+            log_done "Started udiskie in the running sway"
+        fi
+        if ! pgrep -xu "$USER" kanshi >/dev/null; then
+            run_quiet swaymsg exec kanshi
+            log_done "Started kanshi in the running sway"
+        fi
+        if pkill -fu "$USER" '/autotiling$'; then
+            log_done "Stopped the Python autotiling in the running sway"
+        fi
+        if ! pgrep -xu "$USER" autotiling-rs >/dev/null; then
+            run_quiet swaymsg exec "$HOME/.local/bin/autotiling-rs"
+            log_done "Started autotiling-rs in the running sway"
+        fi
+        if ! pgrep -xu "$USER" i3wsr >/dev/null; then
+            run_quiet swaymsg exec "$HOME/.local/bin/i3wsr --config $I3WSR_CONFIG"
+            log_done "Started i3wsr in the running sway"
+        fi
+        if ! pgrep -xu "$USER" persway >/dev/null; then
+            run_quiet swaymsg exec "$HOME/.local/bin/persway daemon --default-layout manual -f '[tiling] opacity 0.9; opacity 1' -e '[tiling] opacity 1'"
+            log_done "Started persway in the running sway"
+        fi
+        if ! pgrep -fu "$USER" 'kblayout.sh track' >/dev/null; then
+            run_quiet swaymsg exec "${SWAY_DIR}/scripts/kblayout.sh track"
+            log_done "Started the per-window keyboard layout in the running sway"
+        fi
+        if ! pgrep -fu "$USER" 'wl-paste --watch cliphist store' >/dev/null; then
+            run_quiet swaymsg exec "wl-paste --watch cliphist store"
+            log_done "Started the clipboard history in the running sway"
+        fi
+        if [[ -f "$GCALCLI_OAUTH" ]] && ! pgrep -fu "$USER" 'cal-remind.sh loop' >/dev/null; then
+            run_quiet swaymsg exec "${SWAY_DIR}/scripts/cal-remind.sh loop"
+            log_done "Started the calendar reminders in the running sway"
+        fi
+        if pgrep -xu "$USER" swaync >/dev/null; then
+            run_quiet swaync-client --reload-css
+            log_done "Reloaded the swaync style"
+        else
+            run_quiet swaymsg exec swaync
+            log_done "Started swaync in the running sway"
+        fi
+        log_info "In a running sway: \$mod+Shift+e then r reloads the config."
+    fi
+    log_done "sway setup complete! \$mod+BackSpace locks; \$mod+? lists the keys."
+}
+
+main "$@"

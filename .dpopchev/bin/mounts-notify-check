@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Check that mounts.sh menu keeps one notification from the flush to the result; runs an eject and an unmount on fakes only, prints each run's notify-send calls, then PASS or FAIL, exit 1 on FAIL.
+#
+# PASS when, in both runs, the first notify-send carries -p and no -t 3000
+# (it stays on screen and prints its id) and the last carries -r 42 (it
+# replaces that id). The fake notify-send prints 42 when given -p; rofi,
+# gio, udisksctl and lsblk are fakes, so no real device, mount, daemon or
+# window is touched.
+set -Eeuo pipefail
+
+script="${1:-$HOME/.config/sway/scripts/mounts.sh}"
+
+fail() {
+    echo "$*"
+    echo "FAIL"
+    exit 1
+}
+
+[[ -r "$script" ]] || fail "no readable mounts.sh at $script"
+
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/mounts-notify-check.XXXXXX")"
+cleanup() {
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+fake() {
+    printf '#!/usr/bin/env bash\n%s\n' "$2" >"$tmp/bin/$1"
+    chmod +x "$tmp/bin/$1"
+}
+
+mkdir -p "$tmp/bin"
+
+# One hotplug disk with two mounted partitions: the tree for mounts(), the
+# flat PATH,MOUNTPOINT list for unmount_disk.
+fake lsblk "if [[ \" \$* \" == *' -J '* ]]; then
+cat <<'EOF'
+{\"blockdevices\":[{\"path\":\"/dev/sdz\",\"label\":null,\"fstype\":null,\"size\":\"8G\",\"mountpoint\":null,\"hotplug\":true,\"rm\":true,\"type\":\"disk\",
+ \"children\":[{\"path\":\"/dev/sdz1\",\"label\":\"Ventoy\",\"fstype\":\"exfat\",\"size\":\"7G\",\"mountpoint\":\"/run/media/$USER/Ventoy\",\"hotplug\":true,\"rm\":true,\"type\":\"part\"},
+ {\"path\":\"/dev/sdz2\",\"label\":\"VTOYEFI\",\"fstype\":\"vfat\",\"size\":\"32M\",\"mountpoint\":\"/run/media/$USER/VTOYEFI\",\"hotplug\":true,\"rm\":true,\"type\":\"part\"}]}]}
+EOF
+else
+    echo '/dev/sdz'
+    echo '/dev/sdz1 /run/media/$USER/Ventoy'
+    echo '/dev/sdz2 /run/media/$USER/VTOYEFI'
+fi"
+fake findmnt 'echo "{\"filesystems\":[]}"'
+# mount -u succeeds and logs whether the flushing marker exists; mount -l lists nothing.
+fake gio 'if [[ " $* " == *" -u "* ]]; then
+    if [[ -e "$XDG_RUNTIME_DIR/mounts-flushing/sdz" ]]; then echo 1; else echo 0; fi >>"$MARKER_LOG"
+fi
+exit 0'
+fake fuser 'exit 1'
+fake udisksctl 'if [[ " $* " == *" unmount "* ]]; then
+    if [[ -e "$XDG_RUNTIME_DIR/mounts-flushing/sdz" ]]; then echo 1; else echo 0; fi >>"$MARKER_LOG"
+fi
+exit 0'
+# One call per line; -p prints the id the later call replaces.
+fake notify-send "echo \"\$*\" >>\"\$NOTIFY_LOG\"
+case \" \$* \" in *' -p '*) echo 42 ;; esac"
+# Answers the index of the row starting Eject (PICK=eject) or of the first row ending ': unmount'.
+fake rofi "if [[ \" \$* \" == *' -dmenu '* ]]; then
+    n=0
+    while IFS= read -r row; do
+        if [[ \"\$PICK\" == eject && \"\$row\" == Eject* ]] || [[ \"\$PICK\" == unmount && \"\$row\" == *': unmount' ]]; then
+            echo \"\$n\"
+            exit 0
+        fi
+        n=\$((n + 1))
+    done
+fi
+exit 1"
+
+run() {
+    local pick="$1" log="$tmp/notify-$1.log" mlog="$tmp/marker-$1.log" xdg="$tmp/xdg-$1"
+    : >"$log"
+    : >"$mlog"
+    mkdir -p "$xdg"
+    timeout 10 env PATH="$tmp/bin:$PATH" PICK="$pick" NOTIFY_LOG="$log" \
+        XDG_RUNTIME_DIR="$xdg" MARKER_LOG="$mlog" \
+        bash "$script" menu >"$tmp/out-$pick" 2>"$tmp/err-$pick" </dev/null || true
+    echo "$pick: notify-send calls:"
+    sed 's/^/  /' "$log"
+    [[ -s "$log" ]] || fail "$pick: no notify-send call: $(tail -3 "$tmp/err-$pick")"
+    local first last
+    first="$(head -1 "$log")"
+    last="$(tail -1 "$log")"
+    [[ " $first " == *' -p '* ]] || fail "$pick: the first notification has no -p"
+    [[ "$first" != *'-t 3000'* ]] || fail "$pick: the first notification has -t 3000"
+    [[ " $last " == *' -r 42 '* ]] || fail "$pick: the last notification has no -r 42"
+    # The marker is there for every unmount call and gone once menu returned.
+    local during=0 after=0
+    [[ -s "$mlog" ]] && ! grep -q 0 "$mlog" && during=1
+    [[ ! -e "$xdg/mounts-flushing/sdz" ]] || after=1
+    echo "marker: during=$during after=$after"
+    ((during == 1)) || fail "$pick: the flushing marker was not there during the unmount"
+    ((after == 0)) || fail "$pick: the flushing marker stayed after menu returned"
+}
+
+run eject
+run unmount
+echo "PASS"

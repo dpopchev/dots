@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+readonly ALACRITTY_PKG="$(pkg_name alacritty)"
+# Deployed by the dotfiles checkout.
+readonly ALACRITTY_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/alacritty/alacritty.toml"
+readonly FONT_FAMILY="Hack Nerd Font Mono"
+
+main() {
+    log_info "Starting Alacritty setup..."
+
+    pkg_install "$ALACRITTY_PKG"
+    require_cmd alacritty
+
+    if [[ -f "$ALACRITTY_CONFIG" ]]; then
+        log_done "Found deployed $ALACRITTY_CONFIG"
+    else
+        log_warn "No $ALACRITTY_CONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    if ! fc-list : family 2>/dev/null | grep -qxF "$FONT_FAMILY"; then
+        log_warn "$FONT_FAMILY is not installed -- run: dots setup-fonts"
+    fi
+
+    log_done "Alacritty setup complete!"
+}
+
+main "$@"

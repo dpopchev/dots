@@ -12,5 +12,5 @@ branch_id = "local"
 tag = "root-close"
 ci = "none"
 max_branch_days = 1
-git_dir = "~/.dotfiles.cfg"
-work_tree = "~"
+git_dir = "~/projects/dots/.git"
+work_tree = "~/projects/dots"

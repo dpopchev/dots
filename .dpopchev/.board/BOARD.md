@@ -1,12 +1,8 @@
 # Board -- .dpopchev
 record: local
-open path: W-005   | blocked: 0 | todo roots: 0 | done: 17 | pruned: 1
+open path: none   | blocked: 0 | todo roots: 0 | done: 18 | pruned: 1
 
 ## Tree
-
-```text
-W-005  issue  [doing]    (standalone) pyenv on every host, LM Studio on none -- T-013 [done]
-```
 
 ## Closed
 
@@ -40,16 +36,18 @@ closed 2026-11-19 -- outcome: Given every nvim probe passes, When the developer 
 
 - T-012 [done] Stop the late gitsigns attach -> nvim-probes.lua leaves no traceback
 
+### W-005 issue [done] (standalone) pyenv on every host, LM Studio on none
+
+closed 2026-11-19 -- outcome: Given DOTS_HOST is polystudio or t490, When the developer runs bin/fish-check host from .dpopchev, Then it prints PASS host, the probe asserting PYENV_ROOT is set on both hosts and no .lmstudio entry is on PATH -- ledger: ledgers/W-005.md
+
+- T-013 [done] Share pyenv, drop LM Studio -> conf.d/pyenv.fish on every host, no lmstudio path
+
 ## Diagram
 ```mermaid
 flowchart TD
-  W005["W-005 issue doing, standalone: pyenv on every host, LM Studio on none"]
-  W005 --> T013["T-013 done: Share pyenv, drop LM Studio -> conf.d/pyenv.fish on every host, no lmstudio path"]
   classDef doing fill:#fff3bf,stroke:#b58900,color:#000;
   classDef blocked fill:#ffe3e3,stroke:#c92a2a,color:#000;
   classDef done fill:#e6ffed,stroke:#2b8a3e,color:#000;
   classDef todo fill:#f8f9fa,stroke:#868e96,color:#000;
   classDef pruned fill:#f1f3f5,stroke:#adb5bd,color:#000;
-  class W005 doing
-  class T013 done
 ```

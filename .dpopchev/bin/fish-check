@@ -332,32 +332,33 @@ probe_overlay() {
     echo "${bad[*]:-}"
 }
 
-# probe_host: hosts/polystudio.fish holds the LM Studio, pyenv and bun paths; no other host gets them.
+# probe_host: conf.d/pyenv.fish gives every host PYENV_ROOT; hosts/polystudio.fish adds bun there only; no host gets an LM Studio path.
 # Echoes the failed sub-checks: polystudio t490 none. Runs on a copy of .config/fish in a temporary HOME; the developer's own .dpopchev/host is never read.
 probe_host() {
     local bad=() tmp out
     tmp="$(mktemp -d)"
     # shellcheck disable=SC2064  # expand now: tmp is local
     trap "rm -rf '$tmp'" EXIT
-    mkdir -p "$tmp/.config" "$tmp/.dpopchev"
+    # .lmstudio/bin exists, so fish_add_path would add it if any file still asked for it
+    mkdir -p "$tmp/.config" "$tmp/.dpopchev" "$tmp/.lmstudio/bin"
     cp -r "$here/../../.config/fish" "$tmp/.config/fish"
     # the developer's plain environment, HOME the temporary one: nothing of this shell leaks in
     clean_fish() {
         env -i HOME="$tmp" USER="${USER:-$(id -un)}" TERM=xterm-256color PATH=/usr/local/bin:/usr/bin:/bin "$@" \
-            timeout 20 fish -c 'echo "pyenv=$PYENV_ROOT bun=$BUN_INSTALL"' </dev/null 2>/dev/null || true
+            timeout 20 fish -c 'echo "pyenv=$PYENV_ROOT bun=$BUN_INSTALL path=$PATH"' </dev/null 2>/dev/null || true
     }
 
-    # polystudio: both variables are set
+    # polystudio: pyenv and bun are set, no LM Studio path
     out="$(clean_fish DOTS_HOST=polystudio)"
-    [[ "$out" == "pyenv=/"* && "$out" == *" bun=/"* ]] || bad+=(polystudio)
+    [[ "$out" == "pyenv=$tmp/.pyenv bun=/"* && "$out" != *.lmstudio* ]] || bad+=(polystudio)
 
-    # t490: both are empty
+    # t490: pyenv is set, bun is empty, no LM Studio path
     out="$(clean_fish DOTS_HOST=t490)"
-    [[ "$out" == "pyenv= bun=" ]] || bad+=(t490)
+    [[ "$out" == "pyenv=$tmp/.pyenv bun= path="* && "$out" != *.lmstudio* ]] || bad+=(t490)
 
-    # none: no name, both are empty
+    # none: no name, the same as t490
     out="$(clean_fish)"
-    [[ "$out" == "pyenv= bun=" ]] || bad+=(none)
+    [[ "$out" == "pyenv=$tmp/.pyenv bun= path="* && "$out" != *.lmstudio* ]] || bad+=(none)
 
     echo "${bad[*]:-}"
 }

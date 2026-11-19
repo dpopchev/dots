@@ -1,11 +1,11 @@
 # Board -- .dpopchev
 record: local
-open path: W-004 > T-012   | blocked: 0 | todo roots: 0 | done: 14 | pruned: 1
+open path: W-004   | blocked: 0 | todo roots: 0 | done: 15 | pruned: 1
 
 ## Tree
 
 ```text
-W-004  bug    [doing]    (standalone) nvim-check prints a gitsigns traceback for a removed probe directory   (filed during T-006) -- T-012 [doing]   <- ACTIVE LEAF
+W-004  bug    [doing]    (standalone) nvim-check prints a gitsigns traceback for a removed probe directory   (filed during T-006) -- T-012 [done]
 ```
 
 ## Closed
@@ -38,11 +38,12 @@ closed 2026-11-19 -- outcome: A host named in .dpopchev/host loads its own fish 
 ```mermaid
 flowchart TD
   W004["W-004 bug doing, standalone: nvim-check prints a gitsigns traceback for a removed probe directory"]
-  W004 --> T012["T-012 doing: Stop the late gitsigns attach -> nvim-probes.lua leaves no traceback -- ACTIVE LEAF"]
+  W004 --> T012["T-012 done: Stop the late gitsigns attach -> nvim-probes.lua leaves no traceback"]
   classDef doing fill:#fff3bf,stroke:#b58900,color:#000;
   classDef blocked fill:#ffe3e3,stroke:#c92a2a,color:#000;
   classDef done fill:#e6ffed,stroke:#2b8a3e,color:#000;
   classDef todo fill:#f8f9fa,stroke:#868e96,color:#000;
   classDef pruned fill:#f1f3f5,stroke:#adb5bd,color:#000;
-  class W004,T012 doing
+  class W004 doing
+  class T012 done
 ```

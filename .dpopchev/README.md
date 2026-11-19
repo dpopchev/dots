@@ -23,7 +23,7 @@ machine at run time; no branch and no copy per host:
 | both harmless | both lines stay | the two `terminal-features` entries of `.tmux.conf` |
 | host | a choice per host: `.config/fish/hosts/<name>.fish`, loaded last on that host only | `hosts/polystudio.fish` |
 
-The host is chosen by name, not by `hostname`: `.dpopchev/host` is an untracked one-line file holding the name (polystudio, t490), and the environment variable DOTS_HOST overrides it for a probe.
+The host is chosen by name, not by `hostname`: `.dpopchev/host` is an untracked one-line file holding the name (polystudio, t490), and the environment variable DOTS_HOST overrides it for a probe. nvim pins its plugins per host in `.config/nvim/hosts/<name>/lazy-lock.json`, chosen by the same host name as the fish overlay; a host with no name uses `.config/nvim/lazy-lock.json`, which stays untracked.
 
 What is true of one machine only -- a path, a key, a host -- stays out of the
 repository, in an untracked file the program reads anyway, such as
@@ -87,7 +87,7 @@ every module in this order:
 | setup-fish | fish, fisher and its plugins, the commands the config calls |
 | setup-alacritty | Alacritty; warns when the font is missing (not on WSL) |
 | setup-tmux | tmux and its plugins from the `@plugin` lines |
-| setup-nvim | Neovim, its language servers, formatters and tools |
+| setup-nvim | Neovim, its language servers, formatters and tools; restores the lock of the host |
 | setup-sway | sway, waybar, rofi, kanshi, wdisplays and the desktop helpers (not on WSL) |
 
 On WSL `dots all` leaves the two desktop modules out and says so; named as a

@@ -102,3 +102,14 @@ fish_add_path --global $HOME/.dpopchev/bin
 # bun
 set --export BUN_INSTALL "$HOME/.local/share/reflex/bun"
 fish_add_path --global $BUN_INSTALL/bin
+
+# The host overlay: hosts/<name>.fish, the name from DOTS_HOST or the first line of ~/.dpopchev/host; a missing name or file is silent.
+set -l dots_host
+if set -q DOTS_HOST; and test -n "$DOTS_HOST"
+    set dots_host $DOTS_HOST
+else if test -r $HOME/.dpopchev/host
+    read dots_host <$HOME/.dpopchev/host
+end
+if test -n "$dots_host"; and test -f (status dirname)/hosts/$dots_host.fish
+    source (status dirname)/hosts/$dots_host.fish
+end

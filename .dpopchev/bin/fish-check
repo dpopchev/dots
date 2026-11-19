@@ -7,7 +7,7 @@ here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/log.sh
 source "$here/../lib/log.sh"
 
-all=(e typo-lag dot environment palette delta prompt-feedback)
+all=(e typo-lag dot environment palette delta prompt-feedback overlay)
 # Probes without a body yet; each prints the [WARN] line.
 STUBS=()
 
@@ -293,6 +293,41 @@ probe_prompt_feedback() {
     # edge: the right prompt ends in a space, keeping its last segment off the right edge
     out="$(fish_out 'false; fish_right_prompt')"
     [[ "$out" == *' ' ]] || bad+=(edge)
+
+    echo "${bad[*]:-}"
+}
+
+# probe_overlay: config.fish sources hosts/<name>.fish, the name from DOTS_HOST or the first line of ~/.dpopchev/host.
+# Echoes the failed sub-checks: env file missing. Runs on a copy of .config/fish in a temporary HOME; the developer's own .dpopchev/host is never read.
+probe_overlay() {
+    local bad=() tmp out err
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: tmp is local
+    trap "rm -rf '$tmp'" EXIT
+    mkdir -p "$tmp/.config" "$tmp/.dpopchev"
+    cp -r "$here/../../.config/fish" "$tmp/.config/fish"
+    mkdir -p "$tmp/.config/fish/hosts"
+    echo 'set -gx OVERLAY_MARKER probe-loaded' >"$tmp/.config/fish/hosts/probe.fish"
+    # the developer's plain environment, HOME the temporary one: nothing of this shell leaks in
+    clean_fish() {
+        env -i HOME="$tmp" USER="${USER:-$(id -un)}" TERM=xterm-256color PATH=/usr/local/bin:/usr/bin:/bin "$@" \
+            timeout 20 fish -c 'echo "marker=$OVERLAY_MARKER"' </dev/null
+    }
+
+    # env: DOTS_HOST names the overlay
+    out="$(clean_fish DOTS_HOST=probe 2>/dev/null || true)"
+    [[ "$out" == *marker=probe-loaded* ]] || bad+=(env)
+
+    # file: no variable, the first line of .dpopchev/host names it
+    echo probe >"$tmp/.dpopchev/host"
+    out="$(clean_fish 2>/dev/null || true)"
+    [[ "$out" == *marker=probe-loaded* ]] || bad+=(file)
+    rm -f "$tmp/.dpopchev/host"
+
+    # missing: a name without an overlay file prints no marker and nothing on stderr
+    err="$tmp/stderr"
+    out="$(clean_fish DOTS_HOST=absent 2>"$err" || true)"
+    if [[ "$out" == *marker=probe-loaded* || -s "$err" ]]; then bad+=(missing); fi
 
     echo "${bad[*]:-}"
 }

@@ -16,4 +16,4 @@
 - 2026-11-19 E-001: the per-host tier is named host; the hosts are polystudio and t490; .dpopchev keeps its shape with no host tier inside it, its modules install per module (developer)
 
 ## Deviations
-- none recorded
+- 2026-11-19 E-001: Task Outputs of T-001 to T-004 and T-006 to T-010 also name their .dpopchev files as the scope gate reads them from the board root (bin/..., lib/..., modules/..., README.md): the gate strips the root prefix, requested from the \~/.claude session; Checks unchanged

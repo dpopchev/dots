@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Run the nvim probes in one headless nvim; prints PASS, FAIL or [WARN] not implemented yet per probe, exit 1 on a FAIL, 2 on an unknown probe.
+# Usage: nvim-check [PROBE...]   (default: all)
+set -Eeuo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/log.sh
+source "$here/../lib/log.sh"
+
+all=(keymaps review open diff no-dead-config dot-picker copilot-secrets goal csv-view)
+probes=("$@")
+[[ ${#probes[@]} -gt 0 ]] || probes=("${all[@]}")
+
+for name in "${probes[@]}"; do
+    known=0
+    for a in "${all[@]}"; do [[ "$a" == "$name" ]] && known=1; done
+    if [[ "$known" -eq 0 ]]; then
+        log_fail "unknown nvim probe: $name (known: ${all[*]})"
+        exit 2
+    fi
+done
+
+command -v nvim >/dev/null || {
+    log_fail "nvim is not installed"
+    exit 1
+}
+
+lua_names="{"
+for name in "${probes[@]}"; do lua_names+="'$name',"; done
+lua_names+="}"
+
+# Probe lines come only through the result file; nvim's own output goes to a second file, replayed to stderr.
+result="$(mktemp)"
+noise="$(mktemp)"
+trap 'rm -f "$result" "$noise"' EXIT
+
+# TMUX and TMUX_PANE unset so init.lua claims no session socket.
+env -u TMUX -u TMUX_PANE NVIM_CHECK_OUT="$result" nvim --headless \
+    -c "luafile $here/../lib/nvim-probes.lua" \
+    -c "lua NvimProbes.run($lua_names)" \
+    -c 'qa!' >"$noise" 2>&1 || true
+if [[ -s "$noise" ]]; then
+    cat "$noise" >&2
+    # nvim messages may lack a trailing newline; end the last line so probe lines start their own.
+    [[ -z "$(tail -c 1 "$noise")" ]] || printf '\n' >&2
+fi
+out="$(cat "$result")"
+printf '%s\n' "$out"
+
+if grep -q '^FAIL' <<<"$out"; then
+    exit 1
+fi

@@ -1,0 +1,107 @@
+return {
+	{
+		"nvim-telescope/telescope.nvim",
+		version = "*",
+		dependencies = {
+			"nvim-lua/plenary.nvim",
+			{ "nvim-telescope/telescope-fzf-native.nvim", build = "make" },
+			"debugloop/telescope-undo.nvim",
+		},
+		keys = {
+			-- Emulating VS Code's Ctrl+P (Find Files)
+			{ "<leader>ff", "<cmd>Telescope find_files<cr>", desc = "Find Files" },
+
+			-- Emulating VS Code's Ctrl+Shift+F (Global Search)
+			{ "<leader>fw", "<cmd>Telescope live_grep<cr>", desc = "Find Words (Live Grep)" },
+
+			-- Emulating VS Code's recent files
+			{ "<leader>fr", "<cmd>Telescope oldfiles<cr>", desc = "Recent Files" },
+
+			-- The Neovim "Command Palette"
+			{ "<leader>fc", "<cmd>Telescope commands<cr>", desc = "Command Palette" },
+
+			-- Quickfix flow (:help quickfix-flow): fuzzy-find in the list, past lists
+			{ "<leader>fq", "<cmd>Telescope quickfix<cr>", desc = "Search Quickfix" },
+			{ "<leader>fQ", "<cmd>Telescope quickfixhistory<cr>", desc = "Quickfix history" },
+			{ "<leader>fh", "<cmd>Telescope help_tags<cr>", desc = "Help tags" },
+			{ "<leader>fu", "<cmd>Telescope undo<cr>", desc = "Search Undo History" },
+			{ "<leader>fb", "<cmd>Telescope buffers<cr>", desc = "Buffers" },
+			-- Only files git considers changed (staged, unstaged, untracked)
+			{ "<leader>fg", "<cmd>Telescope git_status<cr>", desc = "Changed Files (git status)" },
+			-- Files tracked by the bare dotfiles repository
+			{
+				"<leader>f.",
+				function()
+					local git = vim.deepcopy(require("config.dot").git)
+					table.insert(git, "ls-files")
+					require("telescope.builtin").find_files({
+						prompt_title = "Dotfiles",
+						cwd = vim.env.HOME,
+						find_command = git,
+					})
+				end,
+				desc = "Dotfiles (tracked by dot)",
+			},
+			{ "<leader>fd", "<cmd>Telescope diagnostics<cr>", desc = "Diagnostics" },
+			{ "<leader>fs", "<cmd>Telescope lsp_document_symbols<cr>", desc = "Document Symbols" },
+			{ "<leader>fS", "<cmd>Telescope lsp_workspace_symbols<cr>", desc = "Workspace Symbols" },
+		},
+		config = function()
+			local telescope = require("telescope")
+			local actions = require("telescope.actions")
+			local make_entry = require("telescope.make_entry")
+
+			-- Rank the basename before the directory. gen_from_file sets the fzf
+			-- `ordinal` to the raw path, so a query scores the whole path and short
+			-- test_*.py names beat deep src/... paths on the length tiebreak. Leading
+			-- the ordinal with the basename makes filename matches win; " " + path
+			-- keeps directory text still searchable.
+			local function filename_first_maker(opts)
+				local gen = make_entry.gen_from_file(opts or {})
+				return function(line)
+					local entry = gen(line)
+					if entry then
+						entry.ordinal = vim.fn.fnamemodify(entry.value, ":t") .. " " .. entry.value
+					end
+					return entry
+				end
+			end
+
+			telescope.setup({
+				defaults = {
+					layout_strategy = "horizontal",
+					layout_config = { prompt_position = "top" },
+					sorting_strategy = "ascending",
+					-- Show basename first, dim the directory after it (display only).
+					path_display = { "filename_first" },
+					winblend = -1,
+					mappings = {
+						i = {
+							-- smart send: selected if any, otherwise all
+							["<C-q>"] = actions.smart_send_to_qflist + actions.open_qflist,
+						},
+						n = {
+							["<C-q>"] = actions.smart_send_to_qflist + actions.open_qflist,
+						},
+					},
+				},
+				extensions = {
+					undo = {
+						side_by_side = true,
+						layout_strategy = "vertical",
+						layout_config = {
+							preview_height = 0.8,
+						},
+					},
+				},
+				pickers = {
+					find_files = { entry_maker = filename_first_maker() },
+					git_files = { entry_maker = filename_first_maker() },
+					oldfiles = { entry_maker = filename_first_maker() },
+				},
+			})
+			telescope.load_extension("fzf")
+			telescope.load_extension("undo")
+		end,
+	},
+}

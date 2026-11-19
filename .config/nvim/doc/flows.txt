@@ -1,0 +1,127 @@
+*flows.txt*  This config's workflows, one page (like the tmux M-? sheet)
+
+                                                                     *flows*
+Reach it with <leader>hh. Every key below is live in this config; which-key
+shows the same keys when you pause on a prefix (<leader>, ], [, g, gm, Z).
+<leader>hh also warns about tools this config calls that are not installed,
+each with what breaks and its fix; nvim never installs them.
+Sections: |flows-move| |flows-find| |flows-quickfix| |flows-git|
+|flows-test| |flows-windows| |flows-tmux|
+
+==============================================================================
+MOVE                                                            *flows-move*
+
+Code structure (treesitter, Python, Lua, bash, ...): >
+
+  ]f [f   ]F [F      next / prev function start, function end
+  ]c [c   ]C [C      next / prev class start, class end (in a diff window
+                     ]c [c jump between changes instead)
+  ]a [a              next / prev argument
+  af if  ac ic       function, class (a = around, i = inside), e.g. vaf, cif
+  aa ia  ai ii  al il  argument, conditional, loop
+  van  vin           grow / shrink the visual selection by syntax node
+  <leader>sa  sA     swap the argument with the next / previous one
+<
+The ] / [ family, one letter per kind of place: >
+
+  ]d [d  ]D [D       diagnostic (next, prev, last, first)
+  ]h [h              git hunk, or the next change in a diff window
+  ]x [x              merge-conflict marker
+  ]t [t              failed test
+  ]q [q  ]Q [Q       quickfix entry (|flows-quickfix|)
+  ]b [b              buffer
+  ]r [r              next / prev reference of the symbol under the cursor
+  ]<Space> [<Space>  add a blank line below / above
+<
+LSP (built in): >
+
+  gd  gD             definition, declaration
+  grr gri grt        references, implementation, type definition
+  grn gra            rename, code action
+  gO                 symbols of this file
+  K   <C-w>d         hover docs, diagnostic under the cursor
+<
+Back and forth: <C-o> / <C-i> walk the jumplist (every ]f, gd, search adds
+to it). mA..mZ set a global mark, 'A jumps to it across files and sessions.
+
+==============================================================================
+FIND                                                            *flows-find*
+>
+  <leader>ff  fr  fb   files, recent files, buffers
+  <leader>fw           live grep (then <Tab> + <C-q> to keep the hits)
+  <leader>fg           files git considers changed
+  <leader>f.           dotfiles tracked by dot
+  <leader>fs  fS       symbols in this file, in the workspace
+  <leader>fd           diagnostics
+  <leader>fc  fh  fu   commands, help tags, undo history
+  <leader>ee  ef       explorer toggle, reveal this file
+<
+Inside any picker: ? (normal) or <C-/> (insert) lists the picker keys.
+
+==============================================================================
+QUICKFIX                                                    *flows-quickfix*
+
+Collect with Telescope (<Tab>, <C-q>), walk with ]q [q, act with gms.
+The whole flow: |quickfix-flow|, also <leader>hq.
+
+==============================================================================
+GIT                                                              *flows-git*
+>
+  ]h [h  ih            next / prev hunk, inner hunk (vih, dih)
+  <leader>gp           preview hunk
+  <leader>gs  gr       stage, reset hunk (or the selection)
+  <leader>gS  gR       stage, reset buffer
+  <leader>gb  gB       blame line, toggle line blame
+  <leader>gd  gD       diff vs index, vs last commit
+  <leader>gv           changed files -> quickfix (review pass)
+  <leader>gq           hunks of every modified file -> quickfix
+  ]x [x                conflict marker
+  <leader>gco gct      take ours, take theirs
+  <leader>gcb gcn      take both, take none
+<
+In a diff window: <leader>dp put, <leader>do obtain, <leader>du undo in the
+other window, <leader>dr refresh, <leader>dq diff off. <leader>dc diffs the
+buffer (or selection) against the clipboard.
+
+==============================================================================
+TEST                                                            *flows-test*
+>
+  <leader>tn  tf  tl   run nearest, this file, the last run
+  <leader>ts           stop
+  <leader>tS  to  tp   summary, output popup, output panel
+  ]t [t                next / prev failed test
+<
+A failed run fills quickfix and opens it; gm walks it.
+==============================================================================
+WINDOWS AND BUFFERS                                          *flows-windows*
+>
+  M-h M-j M-k M-l      move between windows, and into tmux panes at an edge
+  <leader>w            the window menu (<C-w>), e.g. <leader>wv, <leader>wp
+  H  L                 previous / next buffer
+  gbd gbb gbl          delete buffer, list + jump, list
+  gbo gbO              close the other buffers (keep / discard unsaved)
+  ZW                   write (no quit)
+  ZZ  ZQ               write + close, close discarding (native)
+  Zc  ZC               close window / buffer / quit, smart (force)
+  ZA                   quit all, asks about unsaved
+  <Esc>                dismiss popups and the search highlight
+<
+==============================================================================
+TMUX                                                            *flows-tmux*
+
+M-hjkl is one key family: inside nvim it crosses splits first, at an edge
+tmux takes it to the next pane. Every other Alt key belongs to tmux
+(windows M-1..M-0, sessions M-/, splits M-v M-s, zoom M-z).
+Full tmux sheet: M-? in tmux, or <leader>ht here.
+:SessionRestore      reopen the files of this directory's last session
+
+One nvim per session: the first nvim of a tmux session listens on
+/tmp/nvim-<user>-<server pid>-<session id>.sock. From any shell pane of
+that session: >
+
+  e <file>             open the file in this nvim and focus its pane
+                       (fish, ~/.config/fish/functions/e.fish); without
+                       tmux or a live nvim it starts a new one
+<
+
+ vim:tw=78:ts=8:ft=help:norl:

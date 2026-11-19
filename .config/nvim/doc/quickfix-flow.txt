@@ -1,0 +1,66 @@
+*quickfix-flow.txt*  Quickfix via Telescope: collect, walk, act
+
+                                                            *quickfix-flow*
+The quickfix list is a saved list of file:line locations that any tool can
+fill. Reach for it in the three cases LSP does not cover: a non-symbol edit
+across files, walking a collected set in order, reviewing a set as a
+checklist. For the rest see |quickfix-flow-not|.
+
+==============================================================================
+COLLECT                                             *quickfix-flow-collect*
+
+Inside any Telescope picker (<leader>ff, <leader>fw, <leader>fg, ...): >
+
+  <Tab> / <S-Tab>   toggle the entry and move on
+  <C-q>             send the selected entries to quickfix, or all entries
+                    when none is selected, and open the list
+  <M-q>             send only the selected entries
+  ?                 the picker's own key list (normal mode)
+  <C-/>             the same list (insert mode)
+<
+Pickers over the list itself: >
+
+  <leader>fq        fuzzy-find inside the current list
+  <leader>fQ        pick a past list (quickfix history)
+  <leader>fh        help tags (finds this page)
+<
+Other producers: >
+
+  <leader>/ {pat}   ripgrep into quickfix (:Rg)
+  <leader>gv        files changed vs HEAD, cursor on the first change
+  <leader>gq        every hunk of every modified file in the repository
+  grr               references of the symbol under the cursor
+  <leader>tn tf tl neotest: the failures of a run, opened on its own
+  :make, :grep      a compiler's or grep's output
+<
+==============================================================================
+WALK                                                   *quickfix-flow-walk*
+>
+  ]q  [q            next / previous entry (built in)
+  ]Q  [Q            last / first entry (built in)
+  ]<C-q>  [<C-q>    next / previous file (built in)
+  gmo               toggle the quickfix window
+  gmn  gmp          next / previous entry, wrapping at the ends
+  gm[  gm]          older / newer list (history)
+  q                 close the list (inside the quickfix window)
+<
+==============================================================================
+ACT                                                     *quickfix-flow-act*
+>
+  gms               :cfdo %s/<word>//ge|up -- substitute in every listed
+                    file: type the replacement, press <CR>. In visual mode
+                    the selection is the pattern.
+  :cfdo {cmd}       run {cmd} once per listed file (end with | update)
+  :cdo {cmd}        run {cmd} once per entry, e.g. :cdo normal @q
+  gmd  gmD          mark / unmark the entry [DONE] (a review checklist)
+  gmR               drop every [DONE] entry
+  gmr               remove the entry under the cursor
+<
+==============================================================================
+NOT FOR                                                 *quickfix-flow-not*
+>
+  rename a symbol      grn (LSP rename)
+  live errors          ]d [d, <C-w>d, <leader>xx (Trouble)
+  tests                ]t [t, <leader>t (neotest)
+<
+ vim:tw=78:ts=8:ft=help:norl:

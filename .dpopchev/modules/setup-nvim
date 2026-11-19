@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+# Deployed by the dotfiles checkout: init.lua sources ~/.vimrc, and
+# lazy-lock.json pins every plugin.
+readonly NVIM_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/init.lua"
+readonly VIMRC="${HOME}/.vimrc"
+
+# git clones lazy.nvim; gcc, make and tree-sitter-cli build the treesitter
+# parsers; node runs copilot and the npm servers below. Ask for the command,
+# not a version: an installed Node satisfies it (Fedora installs one
+# nodejsNN-bin at a time). The + register of nvim uses wl-copy and wl-paste
+# (wl-clipboard), under sway and under WSLg alike.
+readonly -a NVIM_BUILD_DEPS=(
+    "$(pkg_name neovim)"
+    git
+    gcc
+    make
+    "$(pkg_name tree-sitter-cli)"
+    "$(pkg_name wl-clipboard)"
+    "$(pkg_name /usr/bin/node pacman=nodejs apt=nodejs)"
+    "$(pkg_name /usr/bin/npm pacman=npm apt=npm)"
+)
+# The keys (rg, fd), the LSP servers and the formatters every manager packages.
+declare -a NVIM_TOOLS=(
+    "$(pkg_name ripgrep)"
+    "$(pkg_name fd-find pacman=fd apt=fd-find)"
+    "$(pkg_name ShellCheck pacman=shellcheck apt=shellcheck)"
+    shfmt
+    ruff
+    "$(pkg_name nodejs-bash-language-server pacman=bash-language-server)"
+)
+# The rest comes from three sources, and which one depends on the manager.
+# pacman packages all but fish-lsp; elsewhere npm ships the servers and the
+# formatter, and lua-language-server, stylua and taplo are GitHub releases.
+# The user prefix of npm keeps sudo out and lands the binaries in
+# ~/.local/bin, which config.fish puts on PATH.
+readonly NPM_PREFIX="${HOME}/.local"
+declare -a NPM_TOOLS=(fish-lsp)
+declare -a RELEASE_TOOLS=()
+declare -a REQUIRED_CMDS=(nvim git gcc make tree-sitter wl-copy node npm rg fd)
+if [[ "$PKG_MANAGER" == pacman ]]; then
+    NVIM_TOOLS+=(
+        pyright
+        prettier
+        lua-language-server
+        stylua
+        taplo-cli
+        yaml-language-server
+    )
+else
+    # Unpack the release downloads below.
+    NVIM_TOOLS+=(curl tar gzip unzip)
+    NPM_TOOLS+=(yaml-language-server pyright prettier)
+    RELEASE_TOOLS+=(lua-language-server stylua taplo)
+    REQUIRED_CMDS+=(curl tar gunzip unzip)
+fi
+readonly -a NVIM_TOOLS NPM_TOOLS RELEASE_TOOLS REQUIRED_CMDS
+
+install_npm_tools() {
+    local pkg
+    local -a missing=()
+    for pkg in "${NPM_TOOLS[@]}"; do
+        [[ -d "$NPM_PREFIX/lib/node_modules/$pkg" ]] || missing+=("$pkg")
+    done
+
+    if ((${#missing[@]} == 0)); then
+        log_done "Already installed with npm: ${NPM_TOOLS[*]}"
+        return 0
+    fi
+
+    log_info "Installing with npm into $NPM_PREFIX: ${missing[*]}"
+    run_quiet npm install -g --prefix "$NPM_PREFIX" "${missing[@]}"
+    log_done "Installed with npm: ${missing[*]}"
+}
+
+# Tools with no package off pacman: the latest GitHub release, linux x86_64.
+readonly BIN_DIR="${HOME}/.local/bin"
+readonly LUALS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/lua-language-server"
+readonly GH="https://github.com"
+
+# Each fetch_<tool> downloads into $1 (a scratch dir) and installs from there.
+fetch_lua-language-server() {
+    local tag
+    tag="$(latest_tag LuaLS/lua-language-server)"
+    curl -fsSL -o "$1/luals.tar.gz" "$GH/LuaLS/lua-language-server/releases/download/$tag/lua-language-server-$tag-linux-x64.tar.gz"
+    rm -rf "$LUALS_DIR"
+    mkdir -p "$LUALS_DIR"
+    tar -xzf "$1/luals.tar.gz" -C "$LUALS_DIR"
+    # A wrapper, not a symlink: the server finds its scripts from its own path.
+    printf '#!/usr/bin/env bash\nexec "%s/bin/lua-language-server" "$@"\n' "$LUALS_DIR" >"$BIN_DIR/lua-language-server"
+    chmod +x "$BIN_DIR/lua-language-server"
+}
+
+fetch_stylua() {
+    curl -fsSL -o "$1/stylua.zip" "$GH/JohnnyMorganz/StyLua/releases/latest/download/stylua-linux-x86_64.zip"
+    unzip -q -o -j "$1/stylua.zip" stylua -d "$BIN_DIR"
+    chmod +x "$BIN_DIR/stylua"
+}
+
+fetch_taplo() {
+    curl -fsSL -o "$1/taplo.gz" "$GH/tamasfe/taplo/releases/latest/download/taplo-linux-x86_64.gz"
+    gunzip -c "$1/taplo.gz" >"$BIN_DIR/taplo"
+    chmod +x "$BIN_DIR/taplo"
+}
+
+install_release_tools() {
+    ((${#RELEASE_TOOLS[@]} > 0)) || return 0
+
+    if [[ "$(uname -m)" != x86_64 ]]; then
+        log_warn "Release binaries are fetched for x86_64 only; install ${RELEASE_TOOLS[*]} by hand."
+        return 0
+    fi
+
+    local tmp_dir tool
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064 # expand now: tmp_dir is local
+    trap "rm -rf '$tmp_dir'" RETURN
+    mkdir -p "$BIN_DIR"
+
+    # FORCE=1 re-downloads the latest release over an existing install.
+    for tool in "${RELEASE_TOOLS[@]}"; do
+        if command -v "$tool" >/dev/null 2>&1 && [[ -z "${FORCE:-}" ]]; then
+            log_done "Already installed: $tool (FORCE=1 to update)"
+            continue
+        fi
+        log_info "Downloading the latest $tool release..."
+        "fetch_$tool" "$tmp_dir"
+        log_done "Installed $tool into $BIN_DIR"
+    done
+}
+
+# "Lazy! restore" installs the versions pinned in lazy-lock.json, not the
+# latest; the bang blocks until done, which --headless needs. The bootstrap in
+# lua/config/lazy.lua clones the newest lazy.nvim, which restore then writes
+# into the lockfile: read its pin first, check it out, restore again.
+restore_plugins() {
+    local lock lazy_dir lazy_pin
+    lock="$(dirname -- "$NVIM_CONFIG")/lazy-lock.json"
+    lazy_dir="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim"
+    lazy_pin="$(grep -oP '"lazy\.nvim":.*"commit": "\K[0-9a-f]+' "$lock")"
+
+    log_info "Restoring nvim plugins from lazy-lock.json (headless)..."
+    run_quiet nvim --headless "+Lazy! restore" +qa
+    if [[ "$(git -C "$lazy_dir" rev-parse HEAD)" != "$lazy_pin" ]]; then
+        run_quiet git -C "$lazy_dir" checkout -q "$lazy_pin"
+        run_quiet nvim --headless "+Lazy! restore" +qa
+    fi
+    log_done "nvim plugins restored; treesitter parsers finish building on the first interactive start."
+}
+
+# The tools the config calls that are still missing, one line each; the lines
+# go to the terminal as they are, so no run_quiet.
+report_missing_tools() {
+    env -u TMUX -u TMUX_PANE nvim --headless -c 'lua require("config.tools").report()' -c qa 2>&1
+}
+
+main() {
+    log_info "Starting Neovim setup..."
+
+    pkg_install "${NVIM_BUILD_DEPS[@]}" "${NVIM_TOOLS[@]}"
+    local cmd
+    for cmd in "${REQUIRED_CMDS[@]}"; do
+        require_cmd "$cmd"
+    done
+
+    install_npm_tools
+    install_release_tools
+
+    if [[ ! -f "$VIMRC" ]]; then
+        log_warn "No $VIMRC -- init.lua sources it; check out the dotfiles repository to deploy it."
+    fi
+
+    if [[ -f "$NVIM_CONFIG" ]]; then
+        log_done "Found deployed $NVIM_CONFIG"
+        restore_plugins
+        report_missing_tools
+    else
+        log_warn "No $NVIM_CONFIG -- check out the dotfiles repository, then re-run this module."
+    fi
+
+    log_done "Neovim setup complete!"
+}
+
+main "$@"

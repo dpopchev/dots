@@ -1,0 +1,15 @@
+flows	flows.txt	/*flows*
+flows-find	flows.txt	/*flows-find*
+flows-git	flows.txt	/*flows-git*
+flows-move	flows.txt	/*flows-move*
+flows-quickfix	flows.txt	/*flows-quickfix*
+flows-test	flows.txt	/*flows-test*
+flows-tmux	flows.txt	/*flows-tmux*
+flows-windows	flows.txt	/*flows-windows*
+flows.txt	flows.txt	/*flows.txt*
+quickfix-flow	quickfix-flow.txt	/*quickfix-flow*
+quickfix-flow-act	quickfix-flow.txt	/*quickfix-flow-act*
+quickfix-flow-collect	quickfix-flow.txt	/*quickfix-flow-collect*
+quickfix-flow-not	quickfix-flow.txt	/*quickfix-flow-not*
+quickfix-flow-walk	quickfix-flow.txt	/*quickfix-flow-walk*
+quickfix-flow.txt	quickfix-flow.txt	/*quickfix-flow.txt*

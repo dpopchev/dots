@@ -89,19 +89,10 @@ if status is-interactive
     # conf.d/theme.fish; the prompt functions pick their own colors.
 end
 
-# Added by LM Studio CLI (lms)
-fish_add_path --global --append /home/dimitar/.lmstudio/bin
-# End of LM Studio CLI section
-
 # --global keeps PATH in this file instead of the universal fish_user_paths.
-set -gx PYENV_ROOT $HOME/.pyenv
-fish_add_path --global $HOME/.local/bin $PYENV_ROOT/bin
+fish_add_path --global $HOME/.local/bin
 # The setup command dots (.dpopchev/README.md): `dots setup-fonts` as the module hints print it.
 fish_add_path --global $HOME/.dpopchev/bin
-
-# bun
-set --export BUN_INSTALL "$HOME/.local/share/reflex/bun"
-fish_add_path --global $BUN_INSTALL/bin
 
 # The host overlay: hosts/<name>.fish, the name from DOTS_HOST or the first line of ~/.dpopchev/host; a missing name or file is silent.
 set -l dots_host

@@ -7,7 +7,7 @@ here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/log.sh
 source "$here/../lib/log.sh"
 
-all=(e typo-lag dot environment palette delta prompt-feedback overlay)
+all=(e typo-lag dot environment palette delta prompt-feedback overlay host)
 # Probes without a body yet; each prints the [WARN] line.
 STUBS=()
 
@@ -328,6 +328,36 @@ probe_overlay() {
     err="$tmp/stderr"
     out="$(clean_fish DOTS_HOST=absent 2>"$err" || true)"
     if [[ "$out" == *marker=probe-loaded* || -s "$err" ]]; then bad+=(missing); fi
+
+    echo "${bad[*]:-}"
+}
+
+# probe_host: hosts/polystudio.fish holds the LM Studio, pyenv and bun paths; no other host gets them.
+# Echoes the failed sub-checks: polystudio t490 none. Runs on a copy of .config/fish in a temporary HOME; the developer's own .dpopchev/host is never read.
+probe_host() {
+    local bad=() tmp out
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: tmp is local
+    trap "rm -rf '$tmp'" EXIT
+    mkdir -p "$tmp/.config" "$tmp/.dpopchev"
+    cp -r "$here/../../.config/fish" "$tmp/.config/fish"
+    # the developer's plain environment, HOME the temporary one: nothing of this shell leaks in
+    clean_fish() {
+        env -i HOME="$tmp" USER="${USER:-$(id -un)}" TERM=xterm-256color PATH=/usr/local/bin:/usr/bin:/bin "$@" \
+            timeout 20 fish -c 'echo "pyenv=$PYENV_ROOT bun=$BUN_INSTALL"' </dev/null 2>/dev/null || true
+    }
+
+    # polystudio: both variables are set
+    out="$(clean_fish DOTS_HOST=polystudio)"
+    [[ "$out" == "pyenv=/"* && "$out" == *" bun=/"* ]] || bad+=(polystudio)
+
+    # t490: both are empty
+    out="$(clean_fish DOTS_HOST=t490)"
+    [[ "$out" == "pyenv= bun=" ]] || bad+=(t490)
+
+    # none: no name, both are empty
+    out="$(clean_fish)"
+    [[ "$out" == "pyenv= bun=" ]] || bad+=(none)
 
     echo "${bad[*]:-}"
 }

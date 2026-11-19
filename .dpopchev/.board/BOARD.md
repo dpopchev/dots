@@ -1,12 +1,12 @@
 # Board -- .dpopchev
 record: local
-open path: none   | blocked: 0 | todo roots: 1 | done: 0 | pruned: 0
+open path: E-001 > W-001 > T-001   | blocked: 0 | todo roots: 0 | done: 0 | pruned: 0
 
 ## Tree
 
 ```text
-E-001         [todo]     Organize the merged dotfiles per host
-  W-001  issue  [todo]     fish loads the overlay of the named host -- T-001 [todo], T-002 [todo], T-003 [todo]
+E-001         [doing]    Organize the merged dotfiles per host
+  W-001  issue  [doing]    fish loads the overlay of the named host -- T-001 [doing]   <- ACTIVE LEAF, T-002 [todo], T-003 [todo]
   W-002  issue  [todo]     nvim runs the JSON language server on both hosts -- T-004 [todo], T-005 [todo], T-006 [todo]
   W-003  issue  [todo]     nvim pins its plugins per host -- T-007 [todo], T-008 [todo], T-009 [todo], T-010 [todo]
 ```
@@ -14,9 +14,9 @@ E-001         [todo]     Organize the merged dotfiles per host
 ## Diagram
 ```mermaid
 flowchart TD
-  E001["E-001 todo: Organize the merged dotfiles per host"]
-  E001 --> W001["W-001 issue todo: fish loads the overlay of the named host"]
-  W001 --> T001["T-001 todo: Load the named fish overlay -> config.fish sources hosts/<name>.fish"]
+  E001["E-001 doing: Organize the merged dotfiles per host"]
+  E001 --> W001["W-001 issue doing: fish loads the overlay of the named host"]
+  W001 --> T001["T-001 doing: Load the named fish overlay -> config.fish sources hosts/<name>.fish -- ACTIVE LEAF"]
   W001 --> T002["T-002 todo: Document the host tier -> README Machines names the overlay and the name file"]
   W001 --> T003["T-003 todo: Move the polystudio paths -> hosts/polystudio.fish holds LM Studio, pyenv and bun"]
   E001 --> W002["W-002 issue todo: nvim runs the JSON language server on both hosts"]
@@ -33,5 +33,6 @@ flowchart TD
   classDef done fill:#e6ffed,stroke:#2b8a3e,color:#000;
   classDef todo fill:#f8f9fa,stroke:#868e96,color:#000;
   classDef pruned fill:#f1f3f5,stroke:#adb5bd,color:#000;
-  class E001,W001,T001,T002,T003,W002,T004,T005,T006,W003,T007,T008,T009,T010 todo
+  class E001,W001,T001 doing
+  class T002,T003,W002,T004,T005,T006,W003,T007,T008,T009,T010 todo
 ```

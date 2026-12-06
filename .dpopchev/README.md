@@ -124,6 +124,28 @@ config without its exec and include lines, so nothing of the session starts.
 that drop-in (default `config.d/90-swayidle.conf`) and ends with PASS when a
 swayidle of that sway runs, else FAIL; it never addresses the live session.
 
+## Projects
+
+A project is one folder under `$PROJECT_DIR` (default `~/projects`), not a
+repository itself. Each clone sits in it under its repository name, fgraph
+makes the worktrees beside the clone, and notes go next to them:
+
+```text
+~/projects/demo/
+  demo/               the clone
+  demo.worktrees/     its worktrees, made by fgraph
+  notes/              untracked, free form
+```
+
+| Command | Does |
+|---|---|
+| `project NAME` | opens `NAME/NAME` in the tmux session `NAME`; a new name is created as an empty folder, ready for `git clone` inside it |
+| `project --adopt NAME` | moves the flat repository `NAME` to `NAME/NAME` and `NAME.worktrees/` beside it, repairs git's worktree pointers and names each `.venv` to rebuild with `uv sync` |
+
+A moved repository starts as a new project for Claude Code (its history and
+trust are keyed by path) and for the nvim session, so a repository is adopted
+one at a time, when no work is open in it.
+
 ## Checks
 
 `dots check [AREA...]` reports the state of the configuration without sudo and

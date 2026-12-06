@@ -1,9 +1,10 @@
 function project --description "Open a git project in its own tmux session"
-    argparse h/help n/no-tmux -- $argv
+    argparse h/help n/no-tmux a/adopt -- $argv
     or return 2
 
     if set -q _flag_help
         echo "Usage: project [-h] [-n] [QUERY]"
+        echo "       project --adopt NAME"
         echo
         echo "Open a git project under \$PROJECT_DIR (default ~/projects) in a tmux"
         echo "session named after it: switch to it if it exists, else create it."
@@ -16,10 +17,21 @@ function project --description "Open a git project in its own tmux session"
         echo "In fzf, Enter on a query that matches nothing creates that folder under"
         echo "\$PROJECT_DIR and opens it; ctrl-o does so for the query exactly as typed."
         echo
+        echo "A project is a folder holding its clones, each under its repository name,"
+        echo "with their worktrees and notes beside them. A folder that is no repository"
+        echo "opens in its clone of the same name: project NAME opens NAME/NAME."
+        echo
         echo "Options:"
         echo "  -n, --no-tmux      cd in the current shell instead"
+        echo "  -a, --adopt        move the flat repository NAME into its project folder,"
+        echo "                     as NAME/NAME, its NAME.worktrees/ beside it"
         echo "  -h, --help         show this help"
         return 0
+    end
+
+    if set -q _flag_adopt
+        __project_adopt $argv[1]
+        return
     end
 
     set -l base_dir (__project_dir)
@@ -86,6 +98,12 @@ function project --description "Open a git project in its own tmux session"
             set target (string trim -c / -- $target)
             test -n "$target"; or return
         end
+    end
+
+    # A project folder that is no repository opens in its clone of the same name.
+    set -l clone $target/(path basename -- $target)
+    if not test -e "$base_dir/$target/.git"; and test -e "$base_dir/$clone/.git"
+        set target $clone
     end
 
     set -l dir "$base_dir/$target"

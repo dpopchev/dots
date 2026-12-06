@@ -7,7 +7,7 @@ here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/log.sh
 source "$here/../lib/log.sh"
 
-all=(e typo-lag dot environment palette delta prompt-feedback overlay host)
+all=(e typo-lag dot environment palette delta prompt-feedback overlay host project adopt)
 # Probes without a body yet; each prints the [WARN] line.
 STUBS=()
 
@@ -359,6 +359,84 @@ probe_host() {
     # none: no name, the same as t490
     out="$(clean_fish)"
     [[ "$out" == "pyenv=$tmp/.pyenv bun= path="* && "$out" != *.lmstudio* ]] || bad+=(none)
+
+    echo "${bad[*]:-}"
+}
+
+# project_fish: run fish code against the scratch projects root $1, its history kept there too.
+project_fish() {
+    env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u TMUX PROJECT_DIR="$1" XDG_DATA_HOME="$1/.data" \
+        timeout 20 fish -c "$2" </dev/null 2>/dev/null || true
+}
+
+# probe_project: project NAME opens the clone of a project folder, in a session named after the project.
+# Runs against a scratch projects root, never ~/projects; echoes the failed sub-checks: clone flat session.
+probe_project() {
+    local bad=() tmp out
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: tmp is local
+    trap "rm -rf '$tmp'" EXIT
+
+    # the dot repository's variables are exported while a Task closes; the scratch git must not see them
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    mkdir -p "$tmp/demo/notes"
+    git init --template= -q "$tmp/demo/demo"
+    git init --template= -q "$tmp/flat"
+
+    # clone: a project folder that is no repository opens in its clone of the same name
+    out="$(project_fish "$tmp" 'project -n demo; pwd')"
+    [[ "$out" == "$tmp/demo/demo" ]] || bad+=(clone)
+
+    # flat: a repository directly under the root still opens where it is
+    out="$(project_fish "$tmp" 'project -n flat; pwd')"
+    [[ "$out" == "$tmp/flat" ]] || bad+=(flat)
+
+    # session: the clone of a project folder takes the project's name, not NAME/NAME
+    out="$(project_fish "$tmp" '__project_session demo/demo a/b.c')"
+    [[ "$out" == $'demo\na/b_c' ]] || bad+=(session)
+
+    echo "${bad[*]:-}"
+}
+
+# probe_adopt: project --adopt NAME moves a flat repository and its worktrees into its project folder.
+# Runs against a scratch projects root; echoes the failed sub-checks: moved worktree venv refuse.
+probe_adopt() {
+    local bad=() tmp out wt
+    tmp="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: tmp is local
+    trap "rm -rf '$tmp'" EXIT
+
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+    sg() {
+        GIT_AUTHOR_NAME=probe GIT_AUTHOR_EMAIL=probe@example.invalid \
+            GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@example.invalid git "$@"
+    }
+    git init --template= -q "$tmp/demo"
+    echo base >"$tmp/demo/t.txt"
+    sg -C "$tmp/demo" add t.txt
+    sg -C "$tmp/demo" commit -q -m init
+    sg -C "$tmp/demo" worktree add -q -b wi/S-1-x "$tmp/demo.worktrees/S-1-x" >/dev/null 2>&1
+    mkdir -p "$tmp/demo/.venv"
+
+    out="$(project_fish "$tmp" 'project --adopt demo')"
+
+    # moved: the repository is demo/demo and the old container is gone
+    [[ -d "$tmp/demo/demo/.git" && -f "$tmp/demo/demo/t.txt" && ! -e "$tmp/demo.worktrees" ]] || bad+=(moved)
+
+    # worktree: git lists it at its new place, and it still reaches its repository
+    wt="$tmp/demo/demo.worktrees/S-1-x"
+    if ! git -C "$tmp/demo/demo" worktree list --porcelain 2>/dev/null | grep -qx "worktree $wt" ||
+        [[ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" != wi/S-1-x ]]; then
+        bad+=(worktree)
+    fi
+
+    # venv: each .venv is named with its uv sync reminder
+    [[ "$out" == *"$tmp/demo/demo"*"uv sync"* ]] || bad+=(venv)
+
+    # refuse: a second run finds a project folder, fails and moves nothing
+    # shellcheck disable=SC2016  # $status is fish's
+    out="$(project_fish "$tmp" 'project --adopt demo; echo rc=$status')"
+    [[ "$out" == *rc=1* && -d "$tmp/demo/demo/.git" && ! -e "$tmp/demo/demo/demo" ]] || bad+=(refuse)
 
     echo "${bad[*]:-}"
 }

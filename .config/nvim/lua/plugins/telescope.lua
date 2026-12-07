@@ -13,6 +13,13 @@ return {
 
 			-- Emulating VS Code's Ctrl+Shift+F (Global Search)
 			{ "<leader>fw", "<cmd>Telescope live_grep<cr>", desc = "Find Words (Live Grep)" },
+			{
+				"<leader>fW",
+				function()
+					require("telescope.builtin").live_grep({ default_text = vim.fn.expand("<cword>") })
+				end,
+				desc = "Find Word under cursor (Live Grep)",
+			},
 
 			-- Emulating VS Code's recent files
 			{ "<leader>fr", "<cmd>Telescope oldfiles<cr>", desc = "Recent Files" },

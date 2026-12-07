@@ -7,7 +7,7 @@ here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/log.sh
 source "$here/../lib/log.sh"
 
-all=(borders terminal session-order copy-mode popups restore)
+all=(borders terminal session-order copy-mode popups restore yank-clean yank-keys)
 # Probes without a body yet; each prints the [WARN] line.
 STUBS=()
 
@@ -137,6 +137,157 @@ probe_copy_mode() {
     [[ "$lint" == *"0 undocumented" ]] || failed+=(documented)
 
     echo "pane-scrollbars: ${scroll:-unset}; keyhelp: ${lint:-none}" >&2
+    echo "${failed[*]}"
+}
+
+# One yank-clean case: name, input, expected output, then the script options; runs under the default locale and under LC_ALL=C; failures go to the caller's $failed.
+yc_case() {
+    local name="$1" input="$2" want="$3" got loc
+    shift 3
+    for loc in "" C; do
+        if [[ -n "$loc" ]]; then
+            got="$(printf '%s' "$input" | LC_ALL=C "$yc" --print "$@" 2>/dev/null; printf x)"
+        else
+            got="$(printf '%s' "$input" | "$yc" --print "$@" 2>/dev/null; printf x)"
+        fi
+        got="${got%x}"
+        if [[ "$got" != "$want" ]]; then
+            failed+=("$name${loc:+@$loc}")
+            printf '%s%s: want %q got %q\n' "$name" "${loc:+@$loc}" "$want" "$got" >&2
+        fi
+    done
+}
+
+probe_yank_clean() {
+    local failed=() yc="$here/../../.tmux/scripts/yank-clean.sh"
+    local v=$'\xe2\x94\x82' h=$'\xe2\x94\x80' tl=$'\xe2\x94\x8c' tr=$'\xe2\x94\x90' br=$'\xe2\x94\x98'
+    local nb=$'\xc2\xa0' tee=$'\xe2\x94\x9c' last=$'\xe2\x94\x94' dbl=$'\xe2\x95\x91' heavy=$'\xe2\x94\x83'
+    local cyr=$'\xd0\x94\xd0\xb0' arrow=$'\xe2\x86\x92' bullet=$'\xe2\x80\xa2' in want
+
+    if [[ ! -x "$yc" ]]; then
+        log_fail "no executable $yc"
+        echo "script"
+        return 0
+    fi
+
+    # box-rows: rows of only box-drawing characters and spaces are dropped.
+    yc_case box-rows "$tl$h$h$h$tr"$'\na\n'"$h$h $h$h"$'\nb\n'"$last$h$h$br" $'a\nb'
+
+    # border-both: a border at both ends of a line is stripped with its padding, the others stay.
+    yc_case border-both "$v one $v"$'\n'"$dbl two $dbl"$'\n'"$heavy three $heavy"$'\nplain' $'one\ntwo\nthree\nplain'
+
+    # border-left-all: every non-blank line starts with a border, so the left one goes.
+    yc_case border-left-all "$v one"$'\n\n'"$v two" $'one\n\ntwo'
+
+    # tree: tree output survives untouched, its vertical bars included.
+    in="$tee$h$h a"$'\n'"$v   $tee$h$h b"$'\n'"$v   $last$h$h c"$'\n'"$last$h$h d"
+    yc_case tree "$in" "$in"
+
+    # ascii-pipe: an ASCII | or - is never a border.
+    in=$'| a | b |\n|---|---|\n- c | d\n| e'
+    yc_case ascii-pipe "$in" "$in"
+
+    # nbsp-trailing: no-break spaces become spaces, trailing spaces and carriage returns go.
+    yc_case nbsp-trailing "a${nb}b  "$'\r\nc \r\n' $'a b\nc'
+
+    # blank-runs: a run of blank lines becomes one, the edges and the final newline go.
+    yc_case blank-runs $'\n\na\n\n\n\nb\n\n' $'a\n\nb'
+
+    # keep: indentation, bullets, arrows and Cyrillic stay byte for byte; the first line keeps its leading spaces.
+    in="  $bullet $cyr $arrow x"$'\n    y\t'"$cyr"
+    want="  $bullet $cyr $arrow x"$'\n    y\t'"$cyr"
+    yc_case keep "$in"$'\n' "$want"
+
+    # join: --join glues the lines with one space each.
+    yc_case join $'a\n  b\n\nc\n' 'a b c' --join
+
+    # fallback: with no perl on the PATH the raw text is kept, a copy is never lost.
+    got="$(printf 'x\n  y\n' | PATH=/nonexistent /usr/bin/bash "$yc" --print 2>/dev/null; printf x)"
+    [[ "${got%x}" == $'x\n  y\n' ]] || failed+=(fallback)
+
+    echo "yank-clean: $yc" >&2
+    echo "${failed[*]}"
+}
+
+# Select text in a pane of the isolated server, press $1 (and $2.. as extra -X steps before it), print the buffer; reads $sock.
+yk_press() {
+    local key="$1" mode="$2" i
+    while tmux -L "$sock" delete-buffer 2>/dev/null; do :; done
+    tmux -L "$sock" copy-mode -t yk
+    tmux -L "$sock" send-keys -t yk -X top-line
+    tmux -L "$sock" send-keys -t yk -X start-of-line
+    if [[ "$mode" == V ]]; then
+        tmux -L "$sock" send-keys -t yk -X select-line
+    elif [[ "$mode" == V1 ]]; then
+        tmux -L "$sock" send-keys -t yk -X cursor-down
+        tmux -L "$sock" send-keys -t yk -X select-line
+    else
+        tmux -L "$sock" send-keys -t yk -X begin-selection
+        tmux -L "$sock" send-keys -t yk -X cursor-down
+        tmux -L "$sock" send-keys -t yk -X end-of-line
+    fi
+    tmux -L "$sock" send-keys -t yk "$key"
+    for i in $(seq 25); do
+        tmux -L "$sock" show-buffer 2>/dev/null && break
+        sleep 0.2
+    done
+    tmux -L "$sock" send-keys -t yk -X cancel 2>/dev/null || true
+}
+
+probe_yank_keys() {
+    local failed=() v=$'\xe2\x94\x82' got want ykeys ykey entry tpm_line bind_lines
+    local first_text='hello world'
+
+    if [[ "$server_ok" -ne 1 ]]; then
+        log_fail "tmux did not start on $conf"
+        echo "same-text bang one-line drag order"
+        return 0
+    fi
+
+    # The bindings call ~/.tmux/scripts/...; the scratch HOME gets a link to the real folder.
+    ln -sfn "$(readlink -f "$here/../../.tmux")" "$tmp/.tmux"
+    tmux -L "$sock" set -g set-clipboard off
+    # The pane shows a boxed two-line selection.
+    tmux -L "$sock" new-session -d -s yk -x 80 -y 20 "printf '%s\\n%s\\n' '$v one $v' '$v two $v'; sleep 60"
+    sleep 0.5
+
+    # same-text: y and Enter paste the same clean text, not the raw selection.
+    want=$'one\ntwo'
+    got="$(yk_press y sel)"
+    [[ "$got" == "$want" ]] || failed+=(y)
+    echo "y: $(printf %q "$got")" >&2
+    got="$(yk_press Enter sel)"
+    [[ "$got" == "$want" ]] || failed+=(enter)
+    echo "Enter: $(printf %q "$got")" >&2
+
+    # bang: ! pastes the lines glued with one space.
+    got="$(yk_press '!' sel)"
+    [[ "$got" == "one two" ]] || failed+=(bang)
+    echo "!: $(printf %q "$got")" >&2
+
+    # one-line: V on one line gives no final newline.
+    tmux -L "$sock" respawn-pane -k -t yk "printf '%s\\n%s\\n' '$first_text' 'second'; sleep 60"
+    sleep 0.5
+    got="$(yk_press y V)"
+    [[ "$got" == "$first_text" ]] || failed+=(one-line)
+    echo "V y: $(printf %q "$got")" >&2
+
+    # drag: MouseDragEnd1Pane has the same binding as y.
+    ykeys="$(tmux -L "$sock" list-keys -T copy-mode-vi)"
+    ykey="$(grep -E '^bind-key +-T copy-mode-vi +y ' <<<"$ykeys" | sed -E 's/^bind-key +-T copy-mode-vi +y +//')"
+    entry="$(grep -E '^bind-key +-T copy-mode-vi +MouseDragEnd1Pane ' <<<"$ykeys" | sed -E 's/^bind-key +-T copy-mode-vi +MouseDragEnd1Pane +//')"
+    [[ -n "$ykey" && "$ykey" == *yank-clean.sh* && "$entry" == "$ykey" ]] || failed+=(drag)
+    echo "y: ${ykey:-none}; drag: ${entry:-none}" >&2
+
+    # order: the bindings sit after the tpm run line of the file, since tmux-yank binds the same keys.
+    tpm_line="$(grep -n "^run .*tpm/tpm" "$conf" | head -n 1 | cut -d: -f1)"
+    bind_lines="$(grep -n "^bind.*copy-mode-vi.*yank-clean.sh" "$conf" | cut -d: -f1)"
+    [[ -n "$tpm_line" && "$(wc -w <<<"$bind_lines")" -ge 4 ]] || failed+=(order)
+    for entry in $bind_lines; do
+        [[ -n "$tpm_line" && "$entry" -gt "$tpm_line" ]] || failed+=(order)
+    done
+
+    tmux -L "$sock" kill-session -t yk 2>/dev/null || true
     echo "${failed[*]}"
 }
 

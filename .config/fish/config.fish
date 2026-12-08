@@ -23,6 +23,8 @@ if status is-interactive
     set -g fish_transient_prompt 1
     abbr g git
     abbr d dot
+    abbr r ranger
+    abbr n nvim
     abbr rm 'rm -i'
     abbr cp 'cp -i'
     abbr mv 'mv -i'

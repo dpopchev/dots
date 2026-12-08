@@ -21,6 +21,7 @@ readonly -a ALL_ORDER=(
     setup-alacritty
     setup-tmux
     setup-nvim
+    setup-ranger
     setup-sway
 )
 # The modules of a Linux desktop session; WSL has none, so `all` leaves them

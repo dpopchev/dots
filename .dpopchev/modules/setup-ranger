@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+readonly RANGER_PKG="$(pkg_name ranger)"
+# Deployed by the dotfiles checkout; this module only provides the binary.
+readonly RANGER_CONFIG="${HOME}/.config/ranger/rc.conf"
+
+main() {
+    log_info "Starting ranger setup..."
+
+    pkg_install "$RANGER_PKG"
+    require_cmd ranger
+
+    if [[ -f "$RANGER_CONFIG" ]]; then
+        log_done "Found deployed $RANGER_CONFIG"
+    else
+        log_warn "No $RANGER_CONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    log_done "ranger setup complete!"
+}
+
+main "$@"

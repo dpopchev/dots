@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+source "$(dirname -- "${BASH_SOURCE[0]}")/../lib/bootstrap.sh"
+
+# cargo is the rust package on Arch and cargo on Fedora.
+readonly CARGO_PKG="$(pkg_name cargo pacman=rust)"
+readonly GTASKS_BIN="${CARGO_HOME:-$HOME/.cargo}/bin/google-tasks-tui"
+# Deployed by the dotfiles checkout; this module only provides the binary.
+readonly GTASKS_CONFIG="${HOME}/.config/google-tasks-tui/config.toml"
+
+# True when google-tasks-tui is on PATH or in the cargo bin directory.
+gtasks_present() {
+    command -v google-tasks-tui >/dev/null 2>&1 || [[ -x "$GTASKS_BIN" ]]
+}
+
+main() {
+    log_info "Starting google-tasks-tui setup..."
+
+    if ! command -v cargo >/dev/null 2>&1; then
+        pkg_install "$CARGO_PKG"
+    fi
+    require_cmd cargo
+
+    if gtasks_present; then
+        log_done "google-tasks-tui already installed"
+    else
+        log_info "Building google-tasks-tui with cargo, this takes a few minutes..."
+        if ! run_quiet cargo install --locked google-tasks-tui; then
+            log_fail "cargo install google-tasks-tui failed; a C toolchain (gcc) may be missing."
+            exit 1
+        fi
+        if ! gtasks_present; then
+            log_fail "google-tasks-tui is not found after cargo install"
+            exit 1
+        fi
+        log_done "Installed google-tasks-tui (cargo)"
+    fi
+
+    if [[ -f "$GTASKS_CONFIG" ]]; then
+        log_done "Found deployed $GTASKS_CONFIG"
+    else
+        log_warn "No $GTASKS_CONFIG -- check out the dotfiles repository to deploy it."
+    fi
+
+    log_done "google-tasks-tui setup complete!"
+}
+
+main "$@"

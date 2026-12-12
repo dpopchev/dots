@@ -25,6 +25,7 @@ if status is-interactive
     abbr d dot
     abbr r ranger
     abbr n nvim
+    abbr gtasks google-tasks-tui
     abbr rm 'rm -i'
     abbr cp 'cp -i'
     abbr mv 'mv -i'
@@ -93,6 +94,7 @@ end
 
 # --global keeps PATH in this file instead of the universal fish_user_paths.
 fish_add_path --global $HOME/.local/bin
+fish_add_path --global $HOME/.cargo/bin
 # The setup command dots (.dpopchev/README.md): `dots setup-fonts` as the module hints print it.
 fish_add_path --global $HOME/.dpopchev/bin
 

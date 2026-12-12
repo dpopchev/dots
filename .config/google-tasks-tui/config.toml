@@ -1,0 +1,103 @@
+# google-tasks-tui settings. Delete a line to go back to its default.
+
+# Wrap long task titles onto as many lines as they need, in the board columns
+# and in the Browse Link overlay. `false` keeps every task on one line and
+# clips what does not fit.
+wrap_titles = true
+
+# Keybindings accept one string or an array. An empty string or array disables
+# an action. Supported modifiers include ctrl, shift, alt, and cmd/super;
+# special keys include enter, esc, tab, arrows, home/end, and f1..f24.
+[keys]
+
+# Board
+# quit = "q"
+# close_shelf = "esc"
+# previous_list = ["h", "left"]
+# next_list = ["l", "right"]
+# previous_task = ["k", "up"]
+# next_task = ["j", "down"]
+# first_task = ["g", "home"]
+# last_task = ["shift+g", "end"]
+# toggle_details = "enter"
+# next_field = "tab"
+# previous_field = "shift+tab"
+# edit = "i"
+# toggle_done = "space"
+# toggle_completed = "v"
+# delete_task = "x"
+# delete_list = "shift+x"
+# clear_completed = "shift+d"
+# edit_due = "d"
+# rename_list = "shift+i"
+# create_list = "shift+t"
+# create_task = "c"
+# create_subtask = "shift+c"
+# refresh = "r"
+# toggle_transparent = "t"
+# copy_task = "y"
+# browse_links = "b"
+# search_tasks = "slash"
+# move_task = "m"
+reorder_up = ["ctrl+k", "alt+up"]
+reorder_down = ["ctrl+j", "alt+down"]
+# reorder_list_left = "shift+h"
+# reorder_list_right = "shift+l"
+# unparent_task = "shift+comma"
+# choose_parent = "shift+period"
+# help = "shift+slash"
+
+# Picker overlays
+# close_picker = ["esc", "q"]
+# start_filter = "slash"
+# picker_next = ["j", "down"]
+# picker_previous = ["k", "up"]
+# picker_accept = "enter"
+# picker_accept_all = "shift+enter"
+
+# Picker filter input
+# stop_filter = "esc"
+# filter_next = "down"
+# filter_previous = "up"
+# filter_accept = "enter"
+# filter_accept_all = "shift+enter"
+# filter_backspace = "backspace"
+
+# Task editor
+# cancel_edit = "esc"
+# save_edit = "enter"
+# insert_newline = ["shift+enter", "alt+enter", "ctrl+j"]
+# delete_word = "ctrl+w"
+# clear_to_line_start = "ctrl+u"
+# cursor_line_start = ["ctrl+a", "home"]
+# cursor_line_end = ["ctrl+e", "end"]
+# cursor_left = "left"
+# cursor_right = "right"
+# cursor_up = "up"
+# cursor_down = "down"
+# editor_backspace = "backspace"
+# editor_delete = "delete"
+
+# Confirmation
+# confirm_delete = "y"
+
+# Colors. `source = "auto"` follows the active Omarchy theme when one is
+# installed and otherwise uses your terminal's own palette; "ansi" always
+# uses the terminal palette. Any role below overrides the source. A color is
+# an ANSI name (black, red, green, yellow, blue, magenta, cyan, white, or
+# bright-<name>), a 0-255 palette index, "#rrggbb", or "reset" for the
+# terminal default. Setting NO_COLOR turns color off entirely.
+[theme]
+# source = "auto"
+# background = "reset"
+# foreground = "reset"
+# surface = "reset"
+# accent = "blue"
+# muted = "bright-black"
+# subtle = "bright-black"
+# selection = "reset"
+# selection_foreground = "reset"
+# red = "red"
+# green = "green"
+# yellow = "yellow"
+# blue = "blue"

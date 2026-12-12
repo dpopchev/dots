@@ -89,6 +89,7 @@ every module in this order:
 | setup-tmux | tmux and its plugins from the `@plugin` lines |
 | setup-nvim | Neovim, its language servers, formatters and tools; restores the lock of the host |
 | setup-ranger | ranger; its config is tracked, not written |
+| setup-gtasks | google-tasks-tui, the Google Tasks TUI, built with cargo; its config is tracked, not written |
 | setup-sway | sway, waybar, rofi, kanshi, wdisplays and the desktop helpers (not on WSL) |
 
 On WSL `dots all` leaves the two desktop modules out and says so; named as a

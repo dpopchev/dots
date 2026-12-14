@@ -1,3 +1,4 @@
+:TableExtract	table-extract.txt	/*:TableExtract*
 flows	flows.txt	/*flows*
 flows-find	flows.txt	/*flows-find*
 flows-git	flows.txt	/*flows-git*
@@ -13,3 +14,8 @@ quickfix-flow-collect	quickfix-flow.txt	/*quickfix-flow-collect*
 quickfix-flow-not	quickfix-flow.txt	/*quickfix-flow-not*
 quickfix-flow-walk	quickfix-flow.txt	/*quickfix-flow-walk*
 quickfix-flow.txt	quickfix-flow.txt	/*quickfix-flow.txt*
+table-extract	table-extract.txt	/*table-extract*
+table-extract-arguments	table-extract.txt	/*table-extract-arguments*
+table-extract-columns	table-extract.txt	/*table-extract-columns*
+table-extract-examples	table-extract.txt	/*table-extract-examples*
+table-extract.txt	table-extract.txt	/*table-extract.txt*

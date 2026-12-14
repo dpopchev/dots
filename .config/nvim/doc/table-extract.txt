@@ -1,0 +1,70 @@
+*table-extract.txt*  Copy one table of a delimited file into a csvview buffer
+
+                                                *table-extract* *:TableExtract*
+:[range]TableExtract[!] [sep=X] [table=NAME] [header=N]
+
+Copies the lines of one table into a new scratch buffer, named
+`<file>:<NAME>` or `<file>:<first>-<last>`, and shows it with csvview
+(|csvview|) split on the separator. The source buffer is never changed.
+A second extract of the same table replaces the first buffer. Go back
+with CTRL-^; write the table with `:w {file}`.
+
+Made for the tech-base `.psv` inputs: one file holds many tables, every
+line is `|<table name>|<field>|...`, data lines end with `|`.
+
+==============================================================================
+ARGUMENTS                                           *table-extract-arguments*
+
+table=NAME      Take only the lines whose first non-empty field is NAME.
+                NAME may hold spaces: >
+                    :TableExtract table=Design Rule Checking Abbreviations
+<               <Tab> completes the table names of the buffer.
+
+[range]         Take only those lines, e.g. a visual selection: >
+                    :'<,'>TableExtract
+<               With table= too, the table's lines inside the range.
+
+header=N        Use line N of the file as the header line. It is cut like
+                the rows (see |table-extract-columns|), so the header of
+                another table works too. Without it, the first line taken
+                is the header.
+
+!               No header line: the columns are named col1, col2, ...
+                Use it for tables without a header row (the InNotes files).
+
+sep=X           The field separator. Default: `|` in a `.psv` buffer,
+                else `,`. `sep=\t` is a tab.
+
+Neither table= nor a range: a picker (|vim.ui.select()|) lists the table
+names of the buffer in file order; the one picked opens as with table=.
+
+==============================================================================
+COLUMNS                                               *table-extract-columns*
+
+Each line taken is cut the same way:
+  - a leading empty field (the line starts with the separator) is dropped;
+  - the name field is dropped when every line taken shares the same first
+    non-empty field, as the lines of one psv table do;
+  - one trailing empty field (the line ends with the separator) is dropped,
+    so header and data lines line up.
+Empty lines are skipped. Quotes are not interpreted when cutting; csvview
+reads them when it draws the table.
+
+==============================================================================
+EXAMPLES                                             *table-extract-examples*
+
+>
+    :TableExtract                       pick a table from a list
+    :TableExtract table=Glossary of Definitions Used In Device Recognition
+    :'<,'>TableExtract                  selected lines, first is header
+    :'<,'>TableExtract!                 selected lines, header col1..colN
+    :TableExtract table=Notes header=1  borrow line 1 as the header
+    :%TableExtract sep=;                a whole ;-separated buffer
+<
+Errors, with no buffer opened: an unknown table=, a header=N past the end
+of the file, an argument that is not sep=, table= or header=.
+
+Source: lua/config/table_extract.lua; check:
+`nvim --headless -c "luafile ~/.config/nvim/tests/table_extract/check.lua"`
+
+ vim:tw=78:ts=8:ft=help:norl:

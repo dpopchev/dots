@@ -56,6 +56,7 @@ require("config.review")
 require("config.templates")
 require("config.session")
 require("config.goal")
+require("config.table_extract")
 
 -- One addressable nvim per tmux session: the fish function `e` opens files in
 -- it from any shell pane. The first nvim of a session takes the socket; a

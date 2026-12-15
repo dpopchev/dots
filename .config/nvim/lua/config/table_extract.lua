@@ -5,12 +5,25 @@ local M = {}
 
 local KEYS = { sep = true, table = true, header = true }
 
---- Split a line on a literal separator; quotes are not interpreted.
+--- The sep= word for columns aligned by blanks: split on runs of blanks, written back with tabs.
+M.WS = "ws"
+
+--- Split a line on a literal separator, or on runs of blanks for M.WS; quotes are not interpreted.
 ---@param line string
 ---@param sep string
 ---@return string[]
 function M.split(line, sep)
+	if sep == M.WS then
+		return vim.split(vim.trim(line), "%s+", { trimempty = true })
+	end
 	return vim.split(line, sep, { plain = true })
+end
+
+--- The separator the extracted lines are joined with: a tab for M.WS, else sep itself.
+---@param sep string
+---@return string
+local function joiner(sep)
+	return sep == M.WS and "\t" or sep
 end
 
 --- The first non-empty field of a line: a psv-table's name.
@@ -60,7 +73,7 @@ function M.parse_args(raw)
 			spec.header = n
 		elseif k.key == "sep" then
 			if value == "" then
-				return nil, "sep= needs a separator (sep=\\t for a tab)"
+				return nil, "sep= needs a separator (sep=\\t for a tab, sep=ws for blank-aligned columns)"
 			end
 			spec.sep = value == "\\t" and "\t" or value
 		else
@@ -114,7 +127,8 @@ function M.extract(rows, opts)
 	for _, row in ipairs(rows) do
 		if row.text ~= "" and row.lnum ~= opts.header then
 			local fields = M.split(row.text, sep)
-			if not opts.table or first_name(fields) == opts.table then
+			-- A blank-only line holds no fields under sep=ws.
+			if #fields > 0 and (not opts.table or first_name(fields) == opts.table) then
 				table.insert(taken, fields)
 			end
 		end
@@ -156,9 +170,10 @@ function M.extract(rows, opts)
 		header = cut(M.split(opts.header_text, sep), drop_name)
 	end
 
-	local lines = header and { table.concat(header, sep) } or {}
+	local join = joiner(sep)
+	local lines = header and { table.concat(header, join) } or {}
 	for _, fields in ipairs(out) do
-		table.insert(lines, table.concat(fields, sep))
+		table.insert(lines, table.concat(fields, join))
 	end
 	return lines
 end
@@ -240,7 +255,7 @@ function M.command(cmd)
 			return err(xerr)
 		end
 		local label = table_name or (first .. "-" .. last)
-		open(("%s:%s"):format(file, label), lines, sep)
+		open(("%s:%s"):format(file, label), lines, joiner(sep))
 	end
 
 	if spec.table or cmd.range > 0 then

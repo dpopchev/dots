@@ -33,7 +33,10 @@ header=N        Use line N of the file as the header line. It is cut like
                 Use it for tables without a header row (the InNotes files).
 
 sep=X           The field separator. Default: `|` in a `.psv` buffer,
-                else `,`. `sep=\t` is a tab.
+                else `,`. `sep=\t` is a tab. `sep=ws` splits columns
+                aligned by blanks: each line is trimmed and split on runs
+                of blanks, blank-only lines are skipped, and the extracted
+                table is written with tabs between its fields.
 
 Neither table= nor a range: a picker (|vim.ui.select()|) lists the table
 names of the buffer in file order; the one picked opens as with table=.
@@ -60,6 +63,7 @@ EXAMPLES                                             *table-extract-examples*
     :'<,'>TableExtract!                 selected lines, header col1..colN
     :TableExtract table=Notes header=1  borrow line 1 as the header
     :%TableExtract sep=;                a whole ;-separated buffer
+    :%TableExtract! sep=ws              blank-aligned columns, no header
 <
 Errors, with no buffer opened: an unknown table=, a header=N past the end
 of the file, an argument that is not sep=, table= or header=.

@@ -102,11 +102,28 @@ local function run()
 	-- 8 the help page
 	vim.cmd("help :TableExtract")
 	eq("help page", vim.fn.expand("%:t"), "table-extract.txt")
+
+	-- 9 sep=ws: columns aligned by blanks, trailing blanks, written back with tabs
+	local ws = vim.fn.tempname() .. ".txt"
+	vim.fn.writefile({
+		"RX                                    drawing             2         0         ",
+		"RX_CDSNET                             drawing             2         19        ",
+		"   ",
+		"RXCRITEXCL                            drawing             2         4373      ",
+	}, ws)
+	open(ws)
+	vim.cmd("%TableExtract! sep=ws")
+	result("sep=ws", ".txt:1-4", {
+		"col1\tcol2\tcol3\tcol4",
+		"RX\tdrawing\t2\t0",
+		"RX_CDSNET\tdrawing\t2\t19",
+		"RXCRITEXCL\tdrawing\t2\t4373",
+	}, "\t")
 end
 
 local ok, err = pcall(run)
 if not ok then
 	fail(tostring(err))
 end
-print("PASS table_extract: 8 cases")
+print("PASS table_extract: 9 cases")
 vim.cmd("qa!")

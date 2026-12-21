@@ -69,6 +69,9 @@ return {
 				end,
 				desc = "Dotfiles (tracked by dot)",
 			},
+			-- A closed picker comes back with its prompt, results and selection.
+			{ "<leader>fl", "<cmd>Telescope resume<cr>", desc = "Last picker (resume)" },
+			{ "<leader>fL", "<cmd>Telescope pickers<cr>", desc = "Last 10 pickers" },
 			{ "<leader>fd", "<cmd>Telescope diagnostics<cr>", desc = "Diagnostics" },
 			{ "<leader>fs", "<cmd>Telescope lsp_document_symbols<cr>", desc = "Document Symbols" },
 			{ "<leader>fS", "<cmd>Telescope lsp_workspace_symbols<cr>", desc = "Workspace Symbols" },
@@ -120,6 +123,8 @@ return {
 					-- Show basename first, dim the directory after it (display only).
 					path_display = { "filename_first" },
 					winblend = -1,
+					-- <leader>fL lists this many closed pickers
+					cache_picker = { num_pickers = 10 },
 					mappings = {
 						i = {
 							-- smart send: selected if any, otherwise all

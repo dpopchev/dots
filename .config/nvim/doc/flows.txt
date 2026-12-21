@@ -50,6 +50,7 @@ FIND                                                            *flows-find*
   <leader>ff  fr  fb   files, recent files, buffers
   <leader>/            live grep (then <Tab> + <C-q> to keep the hits)
   <leader>*            live grep the word under the cursor, or the selection
+  <leader>fl  fL       reopen the last picker as left, pick one of the last 10
   <leader>fg           files git considers changed
   <leader>f.           dotfiles tracked by dot
   <leader>fs  fS       symbols in this file, in the workspace

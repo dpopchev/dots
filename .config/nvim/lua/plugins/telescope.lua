@@ -7,7 +7,11 @@ return {
 			{ "nvim-telescope/telescope-fzf-native.nvim", build = "make" },
 			"debugloop/telescope-undo.nvim",
 		},
+		-- :Telescope typed by hand loads it too, not only a picker key
+		cmd = "Telescope",
 		keys = {
+			-- Every picker, the 40 or so with no key of their own included
+			{ "<leader>fa", "<cmd>Telescope builtin<cr>", desc = "All pickers" },
 			-- Emulating VS Code's Ctrl+P (Find Files)
 			{ "<leader>ff", "<cmd>Telescope find_files<cr>", desc = "Find Files" },
 

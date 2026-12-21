@@ -409,6 +409,16 @@ endif
 command! -nargs=+ -complete=file Rg execute 'silent grep! <args>' | copen
 nnoremap <leader>/ :Rg<Space>
 
+" Grep the word under the cursor (normal) or the selection (visual) as written.
+" The '.' path keeps rg from reading stdin.
+function! s:GrepStar(text, whole) abort
+    if empty(a:text) | return | endif
+    let l:flags = a:whole ? '-w ' : ''
+    execute 'silent grep! ' . l:flags . '-F -- ' . shellescape(a:text, 1) . ' .' | copen
+endfunction
+nnoremap <leader>* <cmd>call <SID>GrepStar(expand('<cword>'), 1)<cr>
+xnoremap <leader>* :<C-u>call <SID>GrepStar(getline("'<")[col("'<") - 1 : col("'>") - 1], 0)<cr>
+
 " --- Quickfix toggle ---
 nnoremap <expr> gmo "<cmd>".(get(getqflist({"winid": 1}), "winid") != 0? "cclose" : "botright copen")."<cr>"
 

@@ -125,6 +125,18 @@ return {
 					winblend = -1,
 					-- <leader>fL lists this many closed pickers
 					cache_picker = { num_pickers = 10 },
+					-- Grep reaches dotfiles (.github/, .config/), never the inside of .git/
+					vimgrep_arguments = {
+						"rg",
+						"--color=never",
+						"--no-heading",
+						"--with-filename",
+						"--line-number",
+						"--column",
+						"--smart-case",
+						"--hidden",
+						"--glob=!**/.git/*",
+					},
 					mappings = {
 						i = {
 							-- smart send: selected if any, otherwise all
@@ -149,7 +161,11 @@ return {
 					},
 				},
 				pickers = {
-					find_files = { entry_maker = filename_first_maker() },
+					find_files = {
+						entry_maker = filename_first_maker(),
+						-- dotfiles too, never the inside of .git/
+						find_command = { "rg", "--files", "--color=never", "--hidden", "--glob=!**/.git/*" },
+					},
 					git_files = { entry_maker = filename_first_maker() },
 					oldfiles = { entry_maker = filename_first_maker() },
 				},

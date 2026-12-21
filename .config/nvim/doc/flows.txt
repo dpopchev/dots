@@ -47,7 +47,8 @@ to it). mA..mZ set a global mark, 'A jumps to it across files and sessions.
 ==============================================================================
 FIND                                                            *flows-find*
 >
-  <leader>ff  fr  fb   files, recent files, buffers
+  <leader>ff  fr  fb   files, recent files, buffers (ff and grep see dotfiles,
+                       never the inside of .git/)
   <leader>/            live grep (then <Tab> + <C-q> to keep the hits)
   <leader>*            live grep the word under the cursor, or the selection
   <leader>fl  fL       reopen the last picker as left, pick one of the last 10

@@ -27,7 +27,6 @@ return {
 				-- Groups (prefixes with sub-mappings)
 				{ "<leader>c", group = "code" },
 				{ "<leader>d", group = "diff" },
-				{ "<leader>e", group = "explore" },
 				{ "<leader>f", group = "find" },
 				{ "<leader>g", group = "Git" },
 				{ "<leader>gc", group = "Conflict" },

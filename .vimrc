@@ -255,13 +255,6 @@ nnoremap J mzJ`z
 function! SmartClose(force='')
     let l:bang = a:force
 
-    " nvim-tree: use its own close API
-    if &filetype ==# 'NvimTree'
-        NvimTreeClose
-        return
-    endif
-
-
     " Special buffers: close window, or quit if last window
     if &buftype =~# 'help\|quickfix\|nofile\|terminal\|prompt'
         if winnr('$') == 1

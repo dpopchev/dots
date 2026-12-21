@@ -58,7 +58,8 @@ FIND                                                            *flows-find*
   <leader>fs  fS       symbols in this file, in the workspace
   <leader>fd           diagnostics
   <leader>fc  fh  fu   commands, help tags, undo history
-  <leader>ee  ef       explorer toggle, reveal this file
+  -                    the directory of this file, cursor on it (oil: edit
+                       names, :w applies; - again goes up, <CR> opens)
 <
 Inside any picker: <Tab> marks, <CR> opens the marked ones (to quickfix, the
 first opened, ]q for the next). <Esc> closes it, kj gives normal mode.

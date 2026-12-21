@@ -130,6 +130,8 @@ return {
 							-- smart send: selected if any, otherwise all
 							["<C-q>"] = actions.smart_send_to_qflist + actions.open_qflist,
 							["<CR>"] = open_marked,
+							-- one <Esc> closes; kj (~/.vimrc) still leaves for normal mode
+							["<Esc>"] = actions.close,
 						},
 						n = {
 							["<C-q>"] = actions.smart_send_to_qflist + actions.open_qflist,

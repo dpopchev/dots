@@ -59,7 +59,8 @@ FIND                                                            *flows-find*
   <leader>ee  ef       explorer toggle, reveal this file
 <
 Inside any picker: <Tab> marks, <CR> opens the marked ones (to quickfix, the
-first opened, ]q for the next). ? (normal) or <C-/> (insert) lists the keys.
+first opened, ]q for the next). <Esc> closes it, kj gives normal mode.
+? (normal) or <C-/> (insert) lists the keys.
 
 ==============================================================================
 QUICKFIX                                                    *flows-quickfix*

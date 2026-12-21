@@ -12,6 +12,9 @@ COLLECT                                             *quickfix-flow-collect*
 Inside any Telescope picker (<leader>ff, <leader>/, <leader>fg, ...): >
 
   <Tab> / <S-Tab>   toggle the entry and move on
+  <CR>              with entries marked: send them to quickfix and open
+                    the first (]q for the next); none marked: open the one
+                    under the cursor
   <C-q>             send the selected entries to quickfix, or all entries
                     when none is selected, and open the list
   <M-q>             send only the selected entries

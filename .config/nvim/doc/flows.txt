@@ -57,7 +57,8 @@ FIND                                                            *flows-find*
   <leader>fc  fh  fu   commands, help tags, undo history
   <leader>ee  ef       explorer toggle, reveal this file
 <
-Inside any picker: ? (normal) or <C-/> (insert) lists the picker keys.
+Inside any picker: <Tab> marks, <CR> opens the marked ones (to quickfix, the
+first opened, ]q for the next). ? (normal) or <C-/> (insert) lists the keys.
 
 ==============================================================================
 QUICKFIX                                                    *flows-quickfix*

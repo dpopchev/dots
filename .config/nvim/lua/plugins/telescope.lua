@@ -76,7 +76,25 @@ return {
 		config = function()
 			local telescope = require("telescope")
 			local actions = require("telescope.actions")
+			local action_state = require("telescope.actions.state")
+			local from_entry = require("telescope.from_entry")
 			local make_entry = require("telescope.make_entry")
+
+			-- <CR> with entries marked by <Tab>: send them to quickfix and open the first,
+			-- so ]q walks the rest. With none marked, or marks that are no file location
+			-- (commands, help tags), it opens the entry under the cursor as usual.
+			local function open_marked(prompt_bufnr)
+				local marked = action_state.get_current_picker(prompt_bufnr):get_multi_selection()
+				local located = #marked > 0
+				for _, entry in ipairs(marked) do
+					located = located and from_entry.path(entry, false, false) ~= nil
+				end
+				if not located then
+					return actions.select_default(prompt_bufnr)
+				end
+				actions.send_selected_to_qflist(prompt_bufnr)
+				vim.cmd("cfirst")
+			end
 
 			-- Rank the basename before the directory. gen_from_file sets the fzf
 			-- `ordinal` to the raw path, so a query scores the whole path and short
@@ -106,9 +124,11 @@ return {
 						i = {
 							-- smart send: selected if any, otherwise all
 							["<C-q>"] = actions.smart_send_to_qflist + actions.open_qflist,
+							["<CR>"] = open_marked,
 						},
 						n = {
 							["<C-q>"] = actions.smart_send_to_qflist + actions.open_qflist,
+							["<CR>"] = open_marked,
 						},
 					},
 				},

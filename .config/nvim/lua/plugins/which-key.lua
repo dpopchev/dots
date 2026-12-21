@@ -56,7 +56,6 @@ return {
 				{ "<leader>z", desc = "Toggle fold" },
 				{ "<leader>j", desc = "Blank line below" },
 				{ "<leader>k", desc = "Blank line above" },
-				{ "<leader>/", desc = "Grep (ripgrep) -> quickfix" },
 				{ "<leader>dc", desc = "Diff buffer vs clipboard", mode = { "n", "x" } },
 
 				-- `g`-prefixed leaves from ~/.vimrc

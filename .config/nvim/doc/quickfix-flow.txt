@@ -9,7 +9,7 @@ checklist. For the rest see |quickfix-flow-not|.
 ==============================================================================
 COLLECT                                             *quickfix-flow-collect*
 
-Inside any Telescope picker (<leader>ff, <leader>fw, <leader>fg, ...): >
+Inside any Telescope picker (<leader>ff, <leader>/, <leader>fg, ...): >
 
   <Tab> / <S-Tab>   toggle the entry and move on
   <C-q>             send the selected entries to quickfix, or all entries
@@ -26,7 +26,7 @@ Pickers over the list itself: >
 <
 Other producers: >
 
-  <leader>/ {pat}   ripgrep into quickfix (:Rg)
+  :Rg {pat}         ripgrep into quickfix (<leader>/ and <leader>* in plain Vim)
   <leader>gv        files changed vs HEAD, cursor on the first change
   <leader>gq        every hunk of every modified file in the repository
   grr               references of the symbol under the cursor

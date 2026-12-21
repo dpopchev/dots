@@ -11,14 +11,34 @@ return {
 			-- Emulating VS Code's Ctrl+P (Find Files)
 			{ "<leader>ff", "<cmd>Telescope find_files<cr>", desc = "Find Files" },
 
-			-- Emulating VS Code's Ctrl+Shift+F (Global Search)
-			{ "<leader>fw", "<cmd>Telescope live_grep<cr>", desc = "Find Words (Live Grep)" },
+			-- Vim's grep keys (~/.vimrc) taken over in nvim: <leader>/ opens live grep,
+			-- <leader>* puts the word under the cursor or the selection in its prompt,
+			-- matched as written, as the quickfix grep of the vimrc does.
+			{ "<leader>/", "<cmd>Telescope live_grep<cr>", desc = "Live grep" },
 			{
-				"<leader>fW",
+				"<leader>*",
 				function()
-					require("telescope.builtin").live_grep({ default_text = vim.fn.expand("<cword>") })
+					require("telescope.builtin").live_grep({
+						default_text = vim.fn.expand("<cword>"),
+						additional_args = { "--fixed-strings" },
+					})
 				end,
-				desc = "Find Word under cursor (Live Grep)",
+				mode = "n",
+				desc = "Live grep the word under the cursor",
+			},
+			{
+				"<leader>*",
+				function()
+					local text = vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = vim.fn.mode() })[1]
+						or ""
+					vim.cmd("normal! \27")
+					require("telescope.builtin").live_grep({
+						default_text = text,
+						additional_args = { "--fixed-strings" },
+					})
+				end,
+				mode = "x",
+				desc = "Live grep the selection",
 			},
 
 			-- Emulating VS Code's recent files

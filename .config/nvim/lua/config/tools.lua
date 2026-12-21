@@ -59,7 +59,7 @@ local fixes = fixes_by_manager[pkg_manager()] or {}
 
 -- Tools the keys shell out to, outside LSP and formatting.
 local cli = {
-	{ "rg", "<leader>/ and <leader>fw grep" },
+	{ "rg", "<leader>/ and <leader>* grep" },
 	{ "fd", "<leader>ff find files" },
 	{ "tmux", "M-hjkl into panes, e from a shell pane" },
 }

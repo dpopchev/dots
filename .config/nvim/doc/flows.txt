@@ -48,7 +48,8 @@ to it). mA..mZ set a global mark, 'A jumps to it across files and sessions.
 FIND                                                            *flows-find*
 >
   <leader>ff  fr  fb   files, recent files, buffers
-  <leader>fw           live grep (then <Tab> + <C-q> to keep the hits)
+  <leader>/            live grep (then <Tab> + <C-q> to keep the hits)
+  <leader>*            live grep the word under the cursor, or the selection
   <leader>fg           files git considers changed
   <leader>f.           dotfiles tracked by dot
   <leader>fs  fS       symbols in this file, in the workspace

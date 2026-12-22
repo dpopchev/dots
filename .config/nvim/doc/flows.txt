@@ -59,7 +59,10 @@ FIND                                                            *flows-find*
   <leader>fd           diagnostics
   <leader>fc  fh  fu   commands, help tags, undo history
   -                    the directory of this file, cursor on it (oil: edit
-                       names, :w applies; - again goes up, <CR> opens)
+                       names, :w applies; - again goes up, <CR> opens,
+                       <C-c> goes back, g? lists the keys)
+  <leader>-            the same in a float over the code; press it again,
+                       or <CR> a file, to close it
 <
 Inside any picker: <Tab> marks, <CR> opens the marked ones (to quickfix, the
 first opened, ]q for the next). <Esc> closes it, kj gives normal mode.

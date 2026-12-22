@@ -9,6 +9,14 @@ return {
 		keys = {
 			-- vim-vinegar's key: up to the directory of this file, the cursor on it
 			{ "-", "<cmd>Oil<cr>", desc = "Directory of this file" },
+			-- the same view over the code, a second press closes it
+			{
+				"<leader>-",
+				function()
+					require("oil").toggle_float()
+				end,
+				desc = "Directory of this file (float)",
+			},
 		},
 		opts = {
 			default_file_explorer = true,

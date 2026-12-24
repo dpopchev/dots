@@ -60,7 +60,8 @@ FIND                                                            *flows-find*
   <leader>fc  fh  fu   commands, help tags, undo history
   -                    the directory of this file, cursor on it (oil: edit
                        names, :w applies; - again goes up, <CR> opens,
-                       <C-c> goes back, g? lists the keys)
+                       <C-c> goes back, g? lists the keys; <leader>ff and
+                       <leader>/ search below the directory shown)
   <leader>-            the same in a float over the code; press it again,
                        or <CR> a file, to close it
 <

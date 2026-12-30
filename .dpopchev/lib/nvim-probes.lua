@@ -111,7 +111,7 @@ probe("review", function()
   local failed = {}
   local review = require("config.review")
 
-  -- A caller (board close) may export GIT_DIR / GIT_WORK_TREE; the scratch repository must not see them.
+  -- A caller may export GIT_DIR / GIT_WORK_TREE; the scratch repository must not see them.
   local saved_env = {}
   for _, key in ipairs({ "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE" }) do
     saved_env[key] = vim.env[key]

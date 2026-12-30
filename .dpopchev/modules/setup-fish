@@ -13,9 +13,9 @@ readonly -a FISH_PLUGIN_DEPS=(
     curl
 )
 # What the config calls: the prompt and project (git, tmux), e and EDITOR
-# (neovim), the abbreviations (tree, openssl), the gh-meta sync (rsync), board
-# (uv); python3 and uv for the venvs the prompt shows; pkgfile (pacman only) for
-# the command-not-found hint of the typo-lag handler.
+# (neovim), the abbreviations (tree, openssl), the gh-meta sync (rsync);
+# python3 and uv for the venvs the prompt shows; pkgfile (pacman only) for the
+# command-not-found hint of the typo-lag handler.
 declare -a FISH_CONFIG_DEPS=(
     git
     tmux

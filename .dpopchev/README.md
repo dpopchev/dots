@@ -3,7 +3,7 @@
 One configuration for every machine, kept as a bare git repository whose work
 tree is the home directory: Arch Linux on WSL2 and Fedora with sway on a
 ThinkPad T490 today. `.dpopchev` holds what is not a dotfile of some program:
-the setup command dots, its modules, this README and the board.
+the setup command dots, its modules and this README.
 
 It merges two repositories, `polystudio-archlinux` (Arch on WSL2) and
 `t490-fedora` (Fedora with sway), program by program.
@@ -187,19 +187,3 @@ Alacritty and fish use these.
 | green | #a9dc76 |
 | cyan | #78dce8 |
 | purple | #ab9df2 |
-
-## Board
-
-`.dpopchev/.board` is the record of the work on this repository, kept by the
-board checker in `~/.claude/skills/board`. The board is the `.board` folder of
-`~/.dpopchev` in the home checkout. Its `[landing] mode = "main"`: the one
-doing work item is worked on main, with no branch, in the home checkout, and
-landed by `board land` on the pushed sha. Every board command passes an
-absolute `--root`:
-
-```fish
-uv run ~/.claude/skills/board/scripts/board.py --root $HOME/.dpopchev status
-```
-
-Each work commit ends with a `Refs: <work item> <task>` trailer, or `board
-close` does not count it.

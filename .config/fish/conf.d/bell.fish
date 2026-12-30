@@ -3,7 +3,7 @@
 status is-interactive; or return
 
 set -g long_command_bell_ms 10000
-set -g long_command_bell_skip nvim vim e less man ssh tmux claude lazygit fzf htop top watch watch-board project
+set -g long_command_bell_skip nvim vim e less man ssh tmux claude lazygit fzf htop top watch project
 
 function __long_command_bell --on-event fish_postexec
     set -l line (string trim -- "$argv[1]")

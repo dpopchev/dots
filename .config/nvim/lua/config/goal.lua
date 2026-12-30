@@ -1,8 +1,8 @@
 -- lua/config/goal.lua
 -- ZG ("Z Goal"): in the Claude Code prompt opened with C-g, turn a pasted
--- `board goal` line -- wrapped by tmux into rows, ^M at each break, a
--- "paste:" prefix -- into one line starting at /goal, then write and quit
--- like ZZ so the prompt returns to the chat. Without a /goal it only warns.
+-- /goal line -- wrapped by tmux into rows, ^M at each break, a "paste:"
+-- prefix -- into one line starting at /goal, then write and quit like ZZ so the
+-- prompt returns to the chat. Without a /goal it only warns.
 
 local M = {}
 

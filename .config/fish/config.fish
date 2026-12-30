@@ -18,25 +18,25 @@ if type -q bat
 end
 
 if status is-interactive
-# Commands to run in interactive sessions can go here
+    # Commands to run in interactive sessions can go here
     # Redraw past prompts compactly (fish_prompt --final-rendering).
     set -g fish_transient_prompt 1
     abbr g git
     abbr d dot
     abbr r ranger
     abbr n nvim
-    abbr gtasks google-tasks-tui
     abbr rm 'rm -i'
     abbr cp 'cp -i'
     abbr mv 'mv -i'
     abbr df 'df --human-readable'
     abbr free 'free -m'
     abbr less 'less -R'
-    abbr more 'less'
+    abbr more less
     abbr diffpatch 'diff -u'
 
     abbr patch 'patch -u -b'
 
+    abbr t tmux
     abbr tn 'tmux new-session -t'
     abbr ta 'tmux attach -t'
     abbr tl 'tmux ls'
@@ -93,7 +93,9 @@ if status is-interactive
 end
 
 # --global keeps PATH in this file instead of the universal fish_user_paths.
-fish_add_path --global $HOME/.local/bin
+set -gx PYENV_ROOT $HOME/.pyenv
+fish_add_path --global $HOME/.local/bin $PYENV_ROOT/bin
+# cargo install puts binaries here (google-tasks-tui).
 fish_add_path --global $HOME/.cargo/bin
 # The setup command dots (.dpopchev/README.md): `dots setup-fonts` as the module hints print it.
 fish_add_path --global $HOME/.dpopchev/bin

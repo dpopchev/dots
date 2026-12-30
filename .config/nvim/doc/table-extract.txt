@@ -9,15 +9,33 @@ Copies the lines of one table into a new scratch buffer, named
 A second extract of the same table replaces the first buffer. Go back
 with CTRL-^; write the table with `:w {file}`.
 
-Made for the tech-base `.psv` inputs: one file holds many tables, every
-line is `|<table name>|<field>|...`, data lines end with `|`.
+The command works on a file that holds several tables nested in one file: the
+first column of every line is the name of the table the line belongs to. The
+lines that carry the same name make up one table, and the first of them is its
+header (see header=N and ! below). Each table has columns of its own. A small
+`.psv` file of this shape, with two tables: >
+    |Table A|Rule|Notes|Value
+    |Table A|R1|-|1|
+    |Table A|R2|n|2|
+    |Table B|Rule|Description
+    |Table B|B1|one, two|
+    |Table B|B2|three|
+<
+On it, `:TableExtract table=Table B` opens a buffer with these lines: >
+    Rule|Description
+    B1|one, two
+    B2|three
+<
+A `|` at the start or at the end of a line is optional. The file
+tests/table_extract/sample.psv holds these lines and a third table. A range
+takes lines of any delimited file, with or without table names.
 
 ==============================================================================
 ARGUMENTS                                           *table-extract-arguments*
 
 table=NAME      Take only the lines whose first non-empty field is NAME.
                 NAME may hold spaces: >
-                    :TableExtract table=Design Rule Checking Abbreviations
+                    :TableExtract table=Table B
 <               <Tab> completes the table names of the buffer.
 
 [range]         Take only those lines, e.g. a visual selection: >
@@ -30,7 +48,7 @@ header=N        Use line N of the file as the header line. It is cut like
                 is the header.
 
 !               No header line: the columns are named col1, col2, ...
-                Use it for tables without a header row (the InNotes files).
+                Use it for tables without a header row.
 
 sep=X           The field separator. Default: `|` in a `.psv` buffer,
                 else `,`. `sep=\t` is a tab. `sep=ws` splits columns
@@ -58,10 +76,11 @@ EXAMPLES                                             *table-extract-examples*
 
 >
     :TableExtract                       pick a table from a list
-    :TableExtract table=Glossary of Definitions Used In Device Recognition
+    :TableExtract table=Table B         one table by its name
     :'<,'>TableExtract                  selected lines, first is header
     :'<,'>TableExtract!                 selected lines, header col1..colN
-    :TableExtract table=Notes header=1  borrow line 1 as the header
+    :TableExtract table=Table C header=1
+                                        borrow line 1 as the header
     :%TableExtract sep=;                a whole ;-separated buffer
     :%TableExtract! sep=ws              blank-aligned columns, no header
 <

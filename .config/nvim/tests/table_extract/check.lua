@@ -106,18 +106,18 @@ local function run()
 	-- 9 sep=ws: columns aligned by blanks, trailing blanks, written back with tabs
 	local ws = vim.fn.tempname() .. ".txt"
 	vim.fn.writefile({
-		"RX                                    drawing             2         0         ",
-		"RX_CDSNET                             drawing             2         19        ",
+		"APPLE                                 crate               3         0         ",
+		"APPLE_GREEN                           crate               3         27        ",
 		"   ",
-		"RXCRITEXCL                            drawing             2         4373      ",
+		"CHERRYPLUM                            crate               3         5120      ",
 	}, ws)
 	open(ws)
 	vim.cmd("%TableExtract! sep=ws")
 	result("sep=ws", ".txt:1-4", {
 		"col1\tcol2\tcol3\tcol4",
-		"RX\tdrawing\t2\t0",
-		"RX_CDSNET\tdrawing\t2\t19",
-		"RXCRITEXCL\tdrawing\t2\t4373",
+		"APPLE\tcrate\t3\t0",
+		"APPLE_GREEN\tcrate\t3\t27",
+		"CHERRYPLUM\tcrate\t3\t5120",
 	}, "\t")
 end
 

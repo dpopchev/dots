@@ -4,6 +4,26 @@
 !.ssh/config
 .gnupg/
 
+# Credentials and private state of programs under $HOME.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.netrc
+.git-credentials
+.aws/
+.npmrc
+.pypirc
+.kube/
+.docker/config.json
+# Shell histories.
+.bash_history
+.zsh_history
+.local/share/fish/fish_history
+# The OAuth file of the calendar tool the sway scripts call.
+.local/share/gcalcli/
+
 # Fish state and the files fisher installs from fish_plugins; fish_plugins
 # itself is tracked.
 .config/fish/fish_variables
